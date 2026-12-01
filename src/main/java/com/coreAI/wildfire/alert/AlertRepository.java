@@ -1,0 +1,34 @@
+package com.coreAI.wildfire.alert;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import java.time.Instant;
+import java.util.Optional;
+
+public interface AlertRepository extends JpaRepository<Alert, Long> {
+
+    // Poller'ın kullandığı mevcut metot (tekrar kaydı önlemek için)
+    boolean existsByEventId(String eventId);
+
+    // --- Liste sorguları: kamerayı tek JOIN ile birlikte getir (N+1 önlemi) ---
+
+    @Override
+    @EntityGraph(attributePaths = "camera")
+    Page<Alert> findAll(Pageable pageable);          // Filtresiz liste
+
+    @EntityGraph(attributePaths = "camera")
+    Page<Alert> findByStatus(AlertStatus status, Pageable pageable);  // ?status=NEW gibi filtreli liste
+
+    // Detay: "find" ile "By" arasındaki "WithCamera" sadece açıklama; Spring onu yok sayar
+    @EntityGraph(attributePaths = "camera")
+    Optional<Alert> findWithCameraById(Long id);
+
+    // --- Özet kartı için sayımlar (kamera gerekmiyor, JOIN yok) ---
+
+    long countByStatus(AlertStatus status);              // Aktif (NEW) alarm sayısı
+    long countByReceivedAtAfter(Instant since);          // Son 24 saatteki alarm sayısı
+    Optional<Alert> findFirstByOrderByReceivedAtDesc();  // En son alarm (zamanı için)
+}
