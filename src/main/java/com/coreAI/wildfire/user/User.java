@@ -1,0 +1,69 @@
+package com.coreAI.wildfire.user;
+
+import jakarta.persistence.*;
+
+import java.time.Instant;
+import java.util.Locale;
+
+/**
+ * "users" tablosunun Java karşılığı.
+ * Şifre burada hiçbir zaman düz metin olarak durmaz; sadece BCrypt hash'i tutulur.
+ */
+@Entity
+@Table(name = "users")
+public class User {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false, unique = true, length = 50)
+    private String username;
+
+    @Column(name = "password_hash", nullable = false, length = 100)
+    private String passwordHash;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private Role role;
+
+    @Column(nullable = false)
+    private boolean enabled;
+
+    @Column(name = "failed_attempts", nullable = false)
+    private int failedAttempts;
+
+    @Column(name = "locked_until")
+    private Instant lockedUntil;
+
+    // Değeri veritabanı dolduruyor (DEFAULT now())
+    @Column(name = "created_at", nullable = false, insertable = false, updatable = false)
+    private Instant createdAt;
+
+    protected User() {
+    }
+
+    /** passwordHash: PasswordEncoder'dan geçmiş değer. Düz şifre buraya asla gelmemeli. */
+    public User(String username, String passwordHash, Role role) {
+        this.username = normalizeUsername(username);
+        this.passwordHash = passwordHash;
+        this.role = role;
+        this.enabled = true;
+        this.failedAttempts = 0;
+    }
+
+    /** Girişte ve kayıtta aynı kural: baştaki/sondaki boşluklar atılır, küçük harfe çevrilir. */
+    public static String normalizeUsername(String username) {
+        // Locale.ROOT: Türkçe ayarlı bir bilgisayarda "ADMIN" → "admın" (noktasız ı) olmasın
+        return username.trim().toLowerCase(Locale.ROOT);
+    }
+
+    public Long getId() { return id; }
+    public String getUsername() { return username; }
+    public String getPasswordHash() { return passwordHash; }
+    public Role getRole() { return role; }
+    public boolean isEnabled() { return enabled; }
+    public int getFailedAttempts() { return failedAttempts; }
+    public Instant getLockedUntil() { return lockedUntil; }
+    public Instant getCreatedAt() { return createdAt; }
+}
