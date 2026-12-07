@@ -1,6 +1,8 @@
 package com.coreAI.wildfire.auth;
 
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -27,6 +29,21 @@ public class AuthController {
     @PostMapping("/login")
     public TokenResponse login(@Valid @RequestBody LoginRequest request) {
         return authService.login(request);
+    }
+
+    // POST /api/auth/refresh  {"refreshToken": "..."}  → yeni access + YENİ refresh token (eskisi artık geçersiz)
+    // Herkese açık: access token'ın süresi dolmuş olabilir, kimliği refresh token kanıtlıyor
+    @PostMapping("/refresh")
+    public TokenResponse refresh(@Valid @RequestBody RefreshRequest request) {
+        return authService.refresh(request);
+    }
+
+    // POST /api/auth/logout  {"refreshToken": "..."}  → 204, bu cihazdaki oturum kapanır
+    // Token geçersiz olsa da 204: geçerli olup olmadığını dışarıya söylemiyoruz
+    @PostMapping("/logout")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void logout(@Valid @RequestBody RefreshRequest request) {
+        authService.logout(request);
     }
 
     // GET /api/auth/me → geçerli token ister. Spring token'ı doğrulayıp içindeki bilgileri buraya verir.

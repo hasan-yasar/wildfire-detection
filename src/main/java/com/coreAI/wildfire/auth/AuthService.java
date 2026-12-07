@@ -22,18 +22,22 @@ public class AuthService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final TokenService tokenService;
+    private final RefreshTokenService refreshTokenService;
 
     // Olmayan kullanıcılar için de BCrypt çalıştırmak üzere sahte bir hash (aşağıdaki açıklamaya bakın)
     private final String dummyHash;
 
-    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, TokenService tokenService) {
+    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder,
+                       TokenService tokenService, RefreshTokenService refreshTokenService) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.tokenService = tokenService;
+        this.refreshTokenService = refreshTokenService;
         this.dummyHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
-    @Transactional(readOnly = true)
+    // readOnly değil: artık refresh token kaydediliyor
+    @Transactional
     public TokenResponse login(LoginRequest request) {
         String username = User.normalizeUsername(request.username());
         Optional<User> user = userRepository.findByUsername(username);
@@ -50,8 +54,26 @@ public class AuthService {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid username or password");
         }
 
-        TokenService.AccessToken token = tokenService.issueAccessToken(user.get());
+        String refreshToken = refreshTokenService.startSession(user.get()); // bu cihaz için yeni oturum zinciri
         log.info("User '{}' logged in", username);
-        return TokenResponse.bearer(token.value(), token.expiresInSeconds());
+        return tokens(user.get(), refreshToken);
+    }
+
+    /**
+     * Bilerek @Transactional DEĞİL: rotate() kendi işlemini açıyor. Burada da bir işlem olsaydı rotate onun içine
+     * katılırdı ve tekrar kullanımda fırlayan hata dış işlemi geri aldırıp zincirin iptalini de silerdi.
+     */
+    public TokenResponse refresh(RefreshRequest request) {
+        RefreshTokenService.Rotation rotation = refreshTokenService.rotate(request.refreshToken());
+        return tokens(rotation.user(), rotation.newToken());
+    }
+
+    public void logout(RefreshRequest request) {
+        refreshTokenService.logout(request.refreshToken());
+    }
+
+    private TokenResponse tokens(User user, String refreshToken) {
+        TokenService.AccessToken access = tokenService.issueAccessToken(user);
+        return TokenResponse.bearer(access.value(), access.expiresInSeconds(), refreshToken);
     }
 }

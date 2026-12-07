@@ -40,7 +40,8 @@ public class SecurityConfig {
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/ping").permitAll()                       // sağlık kontrolü
-                        .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll() // token'ı olmayan buradan alır
+                        // Token'ı olmayan (ya da süresi dolan) buradan alır; kimliği şifre veya refresh token kanıtlar
+                        .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/logout").permitAll()
                         .requestMatchers("/error").permitAll()   // Spring'in hata sayfası (401/404 gövdeleri buradan gelir)
                         .anyRequest().authenticated()            // geri kalan HER ŞEY geçerli bir token ister
                 )
