@@ -60,6 +60,26 @@ public class User {
         return username.trim().toLowerCase(Locale.ROOT);
     }
 
+    /** Hesap şu an kilitli mi? (Brute force koruması, 10.6) */
+    public boolean isLocked(Instant now) {
+        return lockedUntil != null && now.isBefore(lockedUntil);
+    }
+
+    /** Yanlış şifre: sayacı artırır, yeni değeri döner. Kilit süresine AuthService karar verir. */
+    public int recordFailedLogin() {
+        return ++failedAttempts;
+    }
+
+    public void lockUntil(Instant until) {
+        this.lockedUntil = until;
+    }
+
+    /** Doğru şifre: sayaç ve kilit sıfırlanır. */
+    public void recordSuccessfulLogin() {
+        this.failedAttempts = 0;
+        this.lockedUntil = null;
+    }
+
     public Long getId() { return id; }
     public String getUsername() { return username; }
     public String getPasswordHash() { return passwordHash; }

@@ -1,5 +1,6 @@
 package com.coreAI.wildfire.auth;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -27,8 +28,10 @@ public class AuthController {
     // POST /api/auth/login  {"username": "...", "password": "..."}  → herkese açık
     // @Valid: LoginRequest'teki @NotBlank/@Size kuralları burada kontrol edilir (uymazsa 400)
     @PostMapping("/login")
-    public TokenResponse login(@Valid @RequestBody LoginRequest request) {
-        return authService.login(request);
+    // getRemoteAddr: TCP bağlantısının gerçek adresi. X-Forwarded-For başlığına BİLEREK bakmıyoruz:
+    // o başlığı istemci istediği gibi yazabilir ve her denemede farklı IP uydurarak sınırı atlatırdı.
+    public TokenResponse login(@Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) {
+        return authService.login(request, httpRequest.getRemoteAddr());
     }
 
     // POST /api/auth/refresh  {"refreshToken": "..."}  → yeni access + YENİ refresh token (eskisi artık geçersiz)

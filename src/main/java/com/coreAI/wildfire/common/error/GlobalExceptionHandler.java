@@ -38,7 +38,14 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<ProblemDetail> handleApiException(ApiException e) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(e.getStatus(), e.getPublicDetail());
-        return ResponseEntity.status(e.getStatus()).body(problem);
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(e.getStatus());
+
+        // 429: standart Retry-After başlığı + uygulamanın geri sayım gösterebilmesi için gövdede de saniye
+        if (e instanceof TooManyRequestsException tooMany) {
+            response.header(HttpHeaders.RETRY_AFTER, String.valueOf(tooMany.getRetryAfterSeconds()));
+            problem.setProperty("retryAfterSeconds", tooMany.getRetryAfterSeconds());
+        }
+        return response.body(problem);
     }
 
     /** Rol yetmiyor (10.5'teki kurallar). */

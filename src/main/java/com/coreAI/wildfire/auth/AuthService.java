@@ -1,5 +1,6 @@
 package com.coreAI.wildfire.auth;
 
+import com.coreAI.wildfire.common.error.TooManyRequestsException;
 import com.coreAI.wildfire.security.TokenService;
 import com.coreAI.wildfire.user.User;
 import com.coreAI.wildfire.user.UserRepository;
@@ -9,6 +10,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -21,24 +24,47 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final TokenService tokenService;
     private final RefreshTokenService refreshTokenService;
+    private final LoginRateLimiter loginRateLimiter;
+
+    private static final int LOCK_THRESHOLD = 5;                       // kaçıncı yanlışta kilit başlar
+    private static final Duration MAX_LOCK = Duration.ofMinutes(15);   // en uzun kilit
 
     // Olmayan kullanıcılar için de BCrypt çalıştırmak üzere sahte bir hash (aşağıdaki açıklamaya bakın)
     private final String dummyHash;
 
     public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder,
-                       TokenService tokenService, RefreshTokenService refreshTokenService) {
+                       TokenService tokenService, RefreshTokenService refreshTokenService,
+                       LoginRateLimiter loginRateLimiter) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.tokenService = tokenService;
         this.refreshTokenService = refreshTokenService;
+        this.loginRateLimiter = loginRateLimiter;
         this.dummyHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
-    // readOnly değil: artık refresh token kaydediliyor
-    @Transactional
-    public TokenResponse login(LoginRequest request) {
+    /**
+     * noRollbackFor: yanlış şifrede InvalidCredentialsException fırlıyor. Normalde bu, işlemi geri alırdı ve
+     * artırdığımız failed_attempts sayacı / koyduğumuz kilit de geri alınırdı → koruma hiç çalışmazdı.
+     * (10.3'teki refresh token iptaliyle aynı durum.)
+     */
+    @Transactional(noRollbackFor = InvalidCredentialsException.class)
+    public TokenResponse login(LoginRequest request, String clientIp) {
+        Instant now = Instant.now();
+
+        // 1) IP sınırı: bu adresten son 15 dakikada çok fazla yanlış deneme geldiyse şifreye hiç bakma
+        loginRateLimiter.retryAfter(clientIp, now).ifPresent(wait -> {
+            throw new TooManyRequestsException(wait, "ip rate limit");
+        });
+
         String username = User.normalizeUsername(request.username());
-        Optional<User> user = userRepository.findByUsername(username);
+        // FOR UPDATE: aynı hesaba paralel denemeler sayacı birbirinin üzerine yazamasın
+        Optional<User> user = userRepository.findForUpdateByUsername(username);
+
+        // 2) Hesap kilitli: şifre doğru olsa bile kontrol etmiyoruz (yoksa kilit varken tahmin devam ederdi)
+        if (user.isPresent() && user.get().isLocked(now)) {
+            throw new TooManyRequestsException(Duration.between(now, user.get().getLockedUntil()), "account locked");
+        }
 
         // Kullanıcı yoksa da şifre kontrolünü (BCrypt, ~70 ms) yapıyoruz. Yapmasaydık "kullanıcı yok" cevabı
         // çok daha hızlı dönerdi ve saldırgan süreyi ölçerek hangi kullanıcı adlarının var olduğunu öğrenebilirdi
@@ -47,13 +73,36 @@ public class AuthService {
         boolean passwordMatches = passwordEncoder.matches(request.password(), hash);
 
         if (user.isEmpty() || !passwordMatches || !user.get().isEnabled()) {
-            // Üç durumda da AYNI cevap: hangisinin yanlış olduğunu söylemiyoruz.
+            loginRateLimiter.recordFailure(clientIp, now);
+            if (user.isPresent() && !passwordMatches) {
+                registerFailure(user.get(), now);
+            }
+            // Hepsinde AYNI cevap: hangisinin yanlış olduğunu söylemiyoruz.
             throw new InvalidCredentialsException();
         }
 
+        user.get().recordSuccessfulLogin(); // sayaç ve kilit sıfırlanır
         String refreshToken = refreshTokenService.startSession(user.get()); // bu cihaz için yeni oturum zinciri
         log.info("User '{}' logged in", username);
         return tokens(user.get(), refreshToken);
+    }
+
+    /**
+     * Artan kilit (Hasan'ın kararı, 10.6): 5. yanlışta 1 dk, sonra her yanlışta iki katı (2, 4, 8 dk), en fazla 15 dk.
+     * Sert bir kilit (örn. 1 saat) saldırganın operatörü yangın anında dışarıda bırakmasına izin verirdi (lockout DoS).
+     */
+    private void registerFailure(User user, Instant now) {
+        int failures = user.recordFailedLogin();
+        if (failures >= LOCK_THRESHOLD) {
+            int doublings = Math.min(failures - LOCK_THRESHOLD, 4); // 2^4 = 16 > 15, daha fazlasına gerek yok
+            Duration lock = Duration.ofMinutes(1L << doublings);    // 1, 2, 4, 8, 16
+            if (lock.compareTo(MAX_LOCK) > 0) {
+                lock = MAX_LOCK;
+            }
+            user.lockUntil(now.plus(lock));
+            log.warn("Account '{}' locked for {} min after {} failed attempts",
+                    user.getUsername(), lock.toMinutes(), failures);
+        }
     }
 
     /**
