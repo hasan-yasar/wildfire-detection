@@ -31,7 +31,8 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
-                                                   JwtAuthenticationConverter jwtAuthenticationConverter) throws Exception {
+                                                   JwtAuthenticationConverter jwtAuthenticationConverter,
+                                                   SecurityProblemHandlers problemHandlers) throws Exception {
         http
                 // CSRF saldırısı tarayıcının cookie'yi kendiliğinden göndermesine dayanır.
                 // Biz cookie değil Authorization başlığı kullanıyoruz → CSRF koruması gereksiz.
@@ -47,7 +48,14 @@ public class SecurityConfig {
                 )
                 // "Authorization: Bearer <jwt>" başlığını oku, JwtDecoder ile doğrula
                 .oauth2ResourceServer(oauth2 -> oauth2
-                        .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter)));
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter))
+                        // Token geçersiz/süresi dolmuş → 401, Problem Details gövdesiyle
+                        .authenticationEntryPoint(problemHandlers.authenticationEntryPoint())
+                        .accessDeniedHandler(problemHandlers.accessDeniedHandler()))
+                // Token hiç yok → 401; rol yetmiyor → 403 (aynı biçimde)
+                .exceptionHandling(e -> e
+                        .authenticationEntryPoint(problemHandlers.authenticationEntryPoint())
+                        .accessDeniedHandler(problemHandlers.accessDeniedHandler()));
         return http.build();
     }
 

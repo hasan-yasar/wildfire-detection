@@ -1,17 +1,15 @@
 package com.coreAI.wildfire.auth;
 
+import com.coreAI.wildfire.common.error.ApiException;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.ResponseStatus;
 
 /**
  * Refresh token bulunamadı, süresi dolmuş, iptal edilmiş ya da tekrar kullanılmış.
- * Dışarıya hepsi için aynı cevap gider (401); sebebi sadece logda.
- * @ResponseStatus geçici: 10.4'te global hata yönetimine (Problem Details) taşınacak.
+ * Dışarıya hepsi için aynı cevap gider; asıl sebep (reason) sadece iç mesajda.
  */
-@ResponseStatus(HttpStatus.UNAUTHORIZED)
-public class InvalidRefreshTokenException extends RuntimeException {
+public class InvalidRefreshTokenException extends ApiException {
 
     public InvalidRefreshTokenException(String reason) {
-        super(reason);
+        super(HttpStatus.UNAUTHORIZED, "Invalid or expired refresh token", reason);
     }
 }
