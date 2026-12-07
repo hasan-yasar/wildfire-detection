@@ -4,6 +4,10 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import jakarta.persistence.LockModeType;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -25,6 +29,12 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
     // Detay: "find" ile "By" arasındaki "WithCamera" sadece açıklama; Spring onu yok sayar
     @EntityGraph(attributePaths = "camera")
     Optional<Alert> findWithCameraById(Long id);
+
+    // Durum değiştirirken: satırı kilitle (SELECT ... FOR UPDATE). Kamera bilerek JOIN'lenmiyor:
+    // kamera satırı da kilitlenirse poller o kameraya yeni alarm eklerken beklemek zorunda kalırdı.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT a FROM Alert a WHERE a.id = :id")
+    Optional<Alert> findForUpdateById(@Param("id") long id);
 
     // --- Özet kartı için sayımlar (kamera gerekmiyor, JOIN yok) ---
 

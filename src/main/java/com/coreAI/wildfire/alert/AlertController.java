@@ -1,14 +1,20 @@
 package com.coreAI.wildfire.alert;
 
 import com.coreAI.wildfire.common.PageResponse;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
+import jakarta.validation.Valid;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
 import java.time.Duration;
 
 @RestController
@@ -16,9 +22,11 @@ import java.time.Duration;
 public class AlertController {
 
     private final AlertQueryService alertQueryService;
+    private final AlertStatusService alertStatusService;
 
-    public AlertController(AlertQueryService alertQueryService) {
+    public AlertController(AlertQueryService alertQueryService, AlertStatusService alertStatusService) {
         this.alertQueryService = alertQueryService;
+        this.alertStatusService = alertStatusService;
     }
 
     // GET /api/alerts?status=NEW&page=0&size=20  (hepsi isteğe bağlı)
@@ -50,5 +58,15 @@ public class AlertController {
                 .contentType(MediaType.IMAGE_JPEG)                                   // Content-Type: image/jpeg
                 .cacheControl(CacheControl.maxAge(Duration.ofDays(7)).cachePrivate()) // Fotoğraf değişmez → önbelleğe al
                 .body(jpeg);
+    }
+
+    // PATCH /api/alerts/6/status  {"status": "ACKNOWLEDGED"}  → güncellenmiş alarm
+    // handledBy gövdeden DEĞİL token'dan gelir: kimse başkası adına işaretleme yapamaz
+    @PatchMapping("/{id}/status")
+    public AlertResponse changeStatus(@PathVariable("id") long id,
+                                      @Valid @RequestBody AlertStatusUpdateRequest request,
+                                      @AuthenticationPrincipal Jwt jwt) {
+        boolean isAdmin = "ADMIN".equals(jwt.getClaimAsString("role"));
+        return alertStatusService.changeStatus(id, request.status(), jwt.getSubject(), isAdmin);
     }
 }

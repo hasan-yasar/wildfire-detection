@@ -36,8 +36,9 @@ public class User {
     @Column(name = "locked_until")
     private Instant lockedUntil;
 
-    // Değeri veritabanı dolduruyor (DEFAULT now())
-    @Column(name = "created_at", nullable = false, insertable = false, updatable = false)
+    // Java tarafı yazıyor (constructor): kayıttan hemen sonra cevapta gösterebilmek için.
+    // insertable=false olsaydı değeri veritabanı koyardı ama nesnede null kalırdı.
+    @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
     protected User() {
@@ -50,6 +51,7 @@ public class User {
         this.role = role;
         this.enabled = true;
         this.failedAttempts = 0;
+        this.createdAt = Instant.now();
     }
 
     /** Girişte ve kayıtta aynı kural: baştaki/sondaki boşluklar atılır, küçük harfe çevrilir. */

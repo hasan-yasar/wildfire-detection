@@ -44,7 +44,8 @@ public class SecurityConfig {
                         // Token'ı olmayan (ya da süresi dolan) buradan alır; kimliği şifre veya refresh token kanıtlar
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/logout").permitAll()
                         .requestMatchers("/error").permitAll()   // Spring'in hata sayfası (401/404 gövdeleri buradan gelir)
-                        .anyRequest().authenticated()            // geri kalan HER ŞEY geçerli bir token ister
+                        .requestMatchers("/api/users/**").hasRole("ADMIN")   // kullanıcı yönetimi: sadece ADMIN (değilse 403)
+                        .anyRequest().authenticated()            // geri kalan HER ŞEY geçerli bir token ister (her iki rol)
                 )
                 // "Authorization: Bearer <jwt>" başlığını oku, JwtDecoder ile doğrula
                 .oauth2ResourceServer(oauth2 -> oauth2
