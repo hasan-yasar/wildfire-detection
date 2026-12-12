@@ -1,6 +1,10 @@
 package com.coreAI.wildfire.security;
 
 import org.springframework.context.annotation.Bean;
+import org.springframework.core.convert.converter.Converter;
+import org.springframework.security.authentication.AbstractAuthenticationToken;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.ObjectPostProcessor;
@@ -34,7 +38,17 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    JwtAuthenticationConverter jwtAuthenticationConverter,
+                                                   ActiveUserCheck activeUserCheck,
                                                    SecurityProblemHandlers problemHandlers) throws Exception {
+        // İmzası doğru token'ı yetkiye çevirmeden önce: sahibi hâlâ etkin mi? (15. adım)
+        // Değilse 401 → uygulama token yenilemeyi dener, o da reddedilir → giriş ekranı.
+        Converter<Jwt, AbstractAuthenticationToken> activeUserConverter = jwt -> {
+            if (!activeUserCheck.isActive(jwt.getSubject(), jwt.getIssuedAt())) {
+                throw new InvalidBearerTokenException("User is disabled or no longer exists");
+            }
+            return jwtAuthenticationConverter.convert(jwt);
+        };
+
         http
                 // CSRF saldırısı tarayıcının cookie'yi kendiliğinden göndermesine dayanır.
                 // Biz cookie değil Authorization başlığı kullanıyoruz → CSRF koruması gereksiz.
@@ -56,6 +70,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/ping").permitAll()                       // sağlık kontrolü
                         // Token'ı olmayan (ya da süresi dolan) buradan alır; kimliği şifre veya refresh token kanıtlar
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/logout").permitAll()
+                        // Kayıt (15. adım): kimliği davet kodu kanıtlar
+                        .requestMatchers(HttpMethod.POST, "/api/auth/register").permitAll()
                         .requestMatchers("/error").permitAll()   // Spring'in hata sayfası (401/404 gövdeleri buradan gelir)
                         .requestMatchers("/api/users/**").hasRole("ADMIN")   // kullanıcı yönetimi: sadece ADMIN (değilse 403)
                         .requestMatchers("/api/invites/**").hasRole("ADMIN") // davet kodları: sadece ADMIN (15. adım)
@@ -63,7 +79,7 @@ public class SecurityConfig {
                 )
                 // "Authorization: Bearer <jwt>" başlığını oku, JwtDecoder ile doğrula
                 .oauth2ResourceServer(oauth2 -> oauth2
-                        .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter))
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(activeUserConverter))
                         // Token geçersiz/süresi dolmuş → 401, Problem Details gövdesiyle
                         .authenticationEntryPoint(problemHandlers.authenticationEntryPoint())
                         .accessDeniedHandler(problemHandlers.accessDeniedHandler()))

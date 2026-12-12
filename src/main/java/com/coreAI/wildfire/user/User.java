@@ -36,6 +36,13 @@ public class User {
     @Column(name = "locked_until")
     private Instant lockedUntil;
 
+    // Kayıtta zorunlu (15. adım); eski kullanıcılarda (admin, ali) boş
+    @Column(name = "first_name", length = 50)
+    private String firstName;
+
+    @Column(name = "last_name", length = 50)
+    private String lastName;
+
     // Java tarafı yazıyor (constructor): kayıttan hemen sonra cevapta gösterebilmek için.
     // insertable=false olsaydı değeri veritabanı koyardı ama nesnede null kalırdı.
     @Column(name = "created_at", nullable = false, updatable = false)
@@ -46,6 +53,13 @@ public class User {
 
     /** passwordHash: PasswordEncoder'dan geçmiş değer. Düz şifre buraya asla gelmemeli. */
     public User(String username, String passwordHash, Role role) {
+        this(username, passwordHash, role, null, null);
+    }
+
+    /** Davet koduyla kayıt (15. adım): ad soyad da saklanır. */
+    public User(String username, String passwordHash, Role role, String firstName, String lastName) {
+        this.firstName = firstName;
+        this.lastName = lastName;
         this.username = normalizeUsername(username);
         this.passwordHash = passwordHash;
         this.role = role;
@@ -74,6 +88,11 @@ public class User {
         this.lockedUntil = until;
     }
 
+    /** Admin hesabı açar/kapatır (15. adım). Kapalı hesap giriş yapamaz, bildirim almaz, token'ı reddedilir. */
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+    }
+
     /** Doğru şifre: sayaç ve kilit sıfırlanır. */
     public void recordSuccessfulLogin() {
         this.failedAttempts = 0;
@@ -88,4 +107,6 @@ public class User {
     public int getFailedAttempts() { return failedAttempts; }
     public Instant getLockedUntil() { return lockedUntil; }
     public Instant getCreatedAt() { return createdAt; }
+    public String getFirstName() { return firstName; }
+    public String getLastName() { return lastName; }
 }

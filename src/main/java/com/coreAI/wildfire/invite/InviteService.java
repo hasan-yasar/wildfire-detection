@@ -7,6 +7,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
@@ -18,6 +19,7 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 
 /**
  * Davet kodları (15. adım). Kod biçimi: "K7QM-2XPA" — 8 karakter, karışan harfler yok (0/O, 1/I/L).
@@ -73,6 +75,20 @@ public class InviteService {
             }
             default -> { } // EXPIRED / REVOKED: yapılacak bir şey yok
         }
+    }
+
+    /**
+     * Kayıtta: kod geçerliyse (ACTIVE) satırı kilitli olarak döner, değilse boş. Çağıran aynı işlem içinde
+     * kullanıcıyı oluşturup {@link InviteCode#markUsed} çağırır. Kilit işlem bitene kadar sürer → kod iki kez kullanılamaz.
+     */
+    @Transactional(propagation = Propagation.MANDATORY) // tek başına çağrılırsa kilit hemen bırakılırdı: hata ver
+    public Optional<InviteCode> lockActive(String rawCode) {
+        String code = normalize(rawCode);
+        if (code.length() != CODE_LENGTH) {
+            return Optional.empty();
+        }
+        return inviteCodeRepository.findForUpdateByCodeHash(hash(code))
+                .filter(i -> i.status(Instant.now()) == InviteStatus.ACTIVE);
     }
 
     /** Kullanıcının yazdığı kodu karşılaştırılabilir hale getirir: büyük harf, tire/boşluk atılır ("k7qm 2xpa" → "K7QM2XPA") */

@@ -23,6 +23,11 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long
     @Query("UPDATE RefreshToken t SET t.revokedAt = :now WHERE t.familyId = :familyId AND t.revokedAt IS NULL")
     int revokeFamily(@Param("familyId") UUID familyId, @Param("now") Instant now);
 
+    // Hesap kapatılınca: kullanıcının BÜTÜN cihazlarındaki oturumları iptal et (15. adım)
+    @Modifying
+    @Query("UPDATE RefreshToken t SET t.revokedAt = :now WHERE t.user.id = :userId AND t.revokedAt IS NULL")
+    int revokeAllForUser(@Param("userId") long userId, @Param("now") Instant now);
+
     // Süresi dolmuş token'ları sil (tablo sonsuza kadar büyümesin)
     @Modifying
     @Query("DELETE FROM RefreshToken t WHERE t.expiresAt < :now")

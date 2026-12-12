@@ -1,5 +1,7 @@
 package com.coreAI.wildfire.auth;
 
+import com.coreAI.wildfire.user.User;
+import com.coreAI.wildfire.user.UserRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -16,13 +18,25 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/auth")
 public class AuthController {
 
-    /** GET /api/auth/me cevabı: token kime ait */
-    public record MeResponse(String username, String role) {}
+    /** GET /api/auth/me cevabı: token kime ait (ad soyad 15. adımda eklendi; eski kullanıcılarda null) */
+    public record MeResponse(String username, String role, String firstName, String lastName) {}
 
     private final AuthService authService;
+    private final RegistrationService registrationService;
+    private final UserRepository userRepository;
 
-    public AuthController(AuthService authService) {
+    public AuthController(AuthService authService, RegistrationService registrationService, UserRepository userRepository) {
         this.authService = authService;
+        this.registrationService = registrationService;
+        this.userRepository = userRepository;
+    }
+
+    // POST /api/auth/register {"firstName","lastName","inviteCode","password"} → 201 + kullanıcı adı + token'lar
+    // Herkese açık; kimliği davet kodu kanıtlar. IP sınırı girişle ortak.
+    @PostMapping("/register")
+    @ResponseStatus(HttpStatus.CREATED)
+    public RegisterResponse register(@Valid @RequestBody RegisterRequest request, HttpServletRequest httpRequest) {
+        return registrationService.register(request, httpRequest.getRemoteAddr());
     }
 
     // POST /api/auth/login  {"username": "...", "password": "..."}  → herkese açık
@@ -52,6 +66,9 @@ public class AuthController {
     // GET /api/auth/me → geçerli token ister. Spring token'ı doğrulayıp içindeki bilgileri buraya verir.
     @GetMapping("/me")
     public MeResponse me(@AuthenticationPrincipal Jwt jwt) {
-        return new MeResponse(jwt.getSubject(), jwt.getClaimAsString("role"));
+        // Kullanıcı ActiveUserCheck'ten geçti (var ve etkin); ad soyad için bir sorgu
+        User user = userRepository.findByUsername(jwt.getSubject()).orElse(null);
+        return new MeResponse(jwt.getSubject(), jwt.getClaimAsString("role"),
+                user == null ? null : user.getFirstName(), user == null ? null : user.getLastName());
     }
 }
