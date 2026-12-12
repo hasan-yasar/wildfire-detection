@@ -3,6 +3,7 @@ package com.coreAI.wildfire.security;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.config.ObjectPostProcessor;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -16,6 +17,7 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.header.HeaderWriterFilter;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -39,6 +41,17 @@ public class SecurityConfig {
                 .csrf(csrf -> csrf.disable())
                 // Sunucu oturum (HttpSession) tutmaz; her istek kendi token'ıyla gelir
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                // Güvenlik başlıklarını (X-Frame-Options, Cache-Control…) isteğin BAŞINDA yaz. Varsayılan "sonda
+                // yazmak": canlı yayında (StreamingResponseBody) istek thread'i başlıkları sonda yazarken yayın
+                // thread'i ilk kareyi gönderip aynı başlık listesine dokunuyordu → Tomcat'te NullPointerException,
+                // bağlantı boş kapanıyordu (12.3'te log'da görüldü). Başta yazınca aynı anda iki thread olmuyor.
+                .headers(headers -> headers.addObjectPostProcessor(new ObjectPostProcessor<HeaderWriterFilter>() {
+                    @Override
+                    public <O extends HeaderWriterFilter> O postProcess(O filter) {
+                        filter.setShouldWriteHeadersEagerly(true);
+                        return filter;
+                    }
+                }))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/ping").permitAll()                       // sağlık kontrolü
                         // Token'ı olmayan (ya da süresi dolan) buradan alır; kimliği şifre veya refresh token kanıtlar

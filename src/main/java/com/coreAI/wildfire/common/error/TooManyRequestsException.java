@@ -10,7 +10,12 @@ public class TooManyRequestsException extends ApiException {
     private final long retryAfterSeconds;
 
     public TooManyRequestsException(Duration retryAfter, String internalReason) {
-        super(HttpStatus.TOO_MANY_REQUESTS, message(retryAfter), internalReason);
+        this(retryAfter, message(retryAfter), internalReason);
+    }
+
+    /** Giriş denemesi dışındaki sınırlar için (örn. açık yayın sayısı): mesajı çağıran verir. */
+    public TooManyRequestsException(Duration retryAfter, String publicDetail, String internalReason) {
+        super(HttpStatus.TOO_MANY_REQUESTS, publicDetail, internalReason);
         this.retryAfterSeconds = Math.max(1, retryAfter.toSeconds());
     }
 
