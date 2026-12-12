@@ -37,3 +37,5 @@ build/
 
 # Yerel veriler (görüntüler)
 data/
+# Mock Flask test kareleri (Ferit'in videosundan; extract_mock_frames.swift üretir)
+tools/mock_frames/
