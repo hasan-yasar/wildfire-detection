@@ -58,6 +58,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/logout").permitAll()
                         .requestMatchers("/error").permitAll()   // Spring'in hata sayfası (401/404 gövdeleri buradan gelir)
                         .requestMatchers("/api/users/**").hasRole("ADMIN")   // kullanıcı yönetimi: sadece ADMIN (değilse 403)
+                        .requestMatchers("/api/invites/**").hasRole("ADMIN") // davet kodları: sadece ADMIN (15. adım)
                         .anyRequest().authenticated()            // geri kalan HER ŞEY geçerli bir token ister (her iki rol)
                 )
                 // "Authorization: Bearer <jwt>" başlığını oku, JwtDecoder ile doğrula
