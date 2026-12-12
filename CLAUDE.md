@@ -30,7 +30,9 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 
 - `.env` (gitignore'da, **asla commit'lenmez**): `DB_PASSWORD`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `JWT_SECRET`,
   `TEST_OPERATOR_USERNAME` (= `ali`), `TEST_OPERATOR_PASSWORD`. `spring.config.import=optional:file:.env[.properties]`
-  ile okunuyor; `.env`'e yazılan `security.jwt.access-token-ttl=1m` gibi bir satır application.properties'i ezer (test için).
+  ile okunuyor. `FIREBASE_CREDENTIALS_PATH` da burada: Firebase servis hesabı anahtarının yolu
+  (`~/.wildfire/firebase-service-account.json`, chmod 600, **iki deponun da dışında**; içeriği JWT_SECRET kadar gizli,
+  asla yazdırılmaz/commit'lenmez). `.env`'e yazılan `security.jwt.access-token-ttl=1m` gibi bir satır application.properties'i ezer (test için).
 - **Değerleri asla ekrana yazdırma / tekrarlama.** Görmek için: `sed 's/=.*/=***/' .env`.
   curl testinde: `set -a && source .env; set +a` ile kabuk değişkenine al, sonra `$ADMIN_PASSWORD` kullan (echo yok).
 - Commit'e girmemesi gerekenler: `.env`, `data/`, `.DS_Store`. `git add -A` yerine dosyaları tek tek ekle.
@@ -48,14 +50,14 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 
 ## Mimari
 
-- **Paketleme özelliğe göre:** `alert/`, `auth/`, `camera/`, `common/` (+`common/error/`), `flask/`, `image/`, `security/`, `user/`.
+- **Paketleme özelliğe göre:** `alert/`, `auth/`, `camera/`, `common/` (+`common/error/`), `device/`, `flask/`, `image/`, `notification/`, `security/`, `user/`.
 - **Akış:** `FlaskPoller` (`@Scheduled`, 1 sn) → `/api/status` → sadece **yükselen kenarda** (`alarm` false→true)
   `AlertService` kayıt açar (event_id UNIQUE = idempotency) → fotoğraf işlem **dışında** indirilir (`ImageStorageService`,
   `./data/images`, UUID ad, JPEG magic number, 5 MB).
 - **Okuma/yazma ayrı servis:** `AlertService` (poller yazar), `AlertQueryService` (uygulama okur), `AlertStatusService` (operatör durumu değiştirir).
 - Entity servisten dışarı çıkmaz; controller'a DTO (record) gider (`AlertResponse`: `eventId`/`imageFile` yok, `hasImage` var).
 - Flyway şemayı yönetir, `ddl-auto=validate`. Migration'lar: V1 cameras+alerts, V2 zamansal metrikler,
-  V3 users+refresh_tokens. **Yeni tablo = yeni V4…; eski migration'a dokunma.**
+  V3 users+refresh_tokens, V4 device_tokens. **Yeni tablo = yeni V5…; eski migration'a dokunma.**
 - Zamanlar `TIMESTAMPTZ`/`Instant` (UTC), API'de ISO-8601 `...Z`; yerel saate çeviri telefonda.
 
 ## API
@@ -70,6 +72,7 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 | `GET /api/alerts?status=&page=&size=` | giriş | `PageResponse` (`items,page,size,totalElements,hasNext`), size 1–50, en yeni üstte |
 | `GET /api/alerts/{id}`, `/summary`, `/{id}/image` | giriş | image: JPEG, `Cache-Control` 7 gün private |
 | `PATCH /api/alerts/{id}/status` | giriş | `{status}`; `handledBy` **token'dan** (`jwt.getSubject()`) |
+| `PUT /api/devices`, `DELETE /api/devices` | giriş | `{token}` (FCM, ≤512) → 204. PUT = upsert (token başka kullanıcıdaysa bu kullanıcıya geçer); DELETE sadece kendi token'ını siler |
 | `POST /api/users`, `GET /api/users` | ADMIN | kullanıcı ekleme (201) / listeleme; açık kayıt yok |
 
 **Alarm durum kuralları** (`AlertStatusService`): NEW → ACKNOWLEDGED/FALSE_ALARM herkes; zaten işaretliyse **409**
@@ -99,8 +102,11 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 
 - Backend'i Claude curl ile test eder; her senaryo için beklenen HTTP kodunu önceden söyler.
 - Token alma: `.env`'i kabuğa yükle, `POST /api/auth/login`, cevaptan `accessToken`'ı `python3 -I -c` ile ayıkla.
-- Test sonunda veriyi geri al (örn. değiştirilen alarm durumları). Orijinal test verisi: #4 ACKNOWLEDGED (handled_by `test`),
-  #5 FALSE_ALARM (`test`), diğerleri NEW.
+- Test sonunda veriyi geri al (örn. değiştirilen alarm durumları). Orijinal test verisi: alarmlar #3–#10;
+  #4 ACKNOWLEDGED (handled_by `test`), #5 FALSE_ALARM (`test`), diğerleri NEW. 11. adımın test alarmları (#11–#23) ve
+  fotoğrafları 12 Aralık'ta silindi; yeni alarmlar #24'ten başlar.
+- Bildirim testi: `curl -s -o /dev/null -X POST localhost:5050/mock/fire/3`, birkaç sn sonra `/mock/clear/3`. Aynı kamera
+  60 sn içinde ikinci bildirimi almaz (yağmur koruması): art arda testlerde **kamerayı değiştir** (1–4).
 - Kullanıcılar: `admin` (ADMIN), `ali` (OPERATOR, test için).
 
 ## Durum ve yol haritası
@@ -110,20 +116,34 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 | 1–8 | Spring + PostgreSQL + Flyway, entity'ler, mock Flask, poller, fotoğraf, uygulama API'si | ✅ |
 | 9 | Flutter: bağlantı, özet kartı, filtreli/sayfalı liste, fotoğraflı detay | ✅ |
 | 10 | Güvenlik: JWT + refresh, roller, Problem Details, PATCH status, brute force; mobilde giriş, token yenileme, durum butonları | ✅ (7 Aralık 2026; backend `5cefb41`, mobil `43eac71`) |
-| **11** | **Firebase Cloud Messaging: yeni alarmda anlık bildirim** | ⏳ **SIRADAKİ** |
-| 12 | Canlı yayın (Ferit'in `/video_feed/{id}` MJPEG; doğrudan mı, backend proxy mi — karar verilecek) | ⏳ |
+| 11 | Firebase Cloud Messaging: yeni alarmda anlık bildirim (ön plan / arka plan / kapalı), dokununca detay ekranı | ✅ (12 Aralık 2026; backend `69508c0`, mobil `f640c59`) |
+| **12** | **Canlı yayın (Ferit'in `/video_feed/{id}` MJPEG; doğrudan mı, backend proxy mi — karar verilecek)** | ⏳ **SIRADAKİ** |
 | 13 | Arayüzü profesyonelleştirme | ⏳ |
 | 14 | Ferit'in gerçek linki, uçtan uca test (IP limiter'ı proxy durumuna göre gözden geçir) | ⏳ |
 
-**11. adım için önceden konuşulanlar:** Firebase Admin SDK (servis hesabı JSON'u git'e girmez); telefon FCM token'ını
-backend'e kaydeder (kullanıcıya bağlı yeni tablo, çıkışta silinir); gönderim `@TransactionalEventListener(AFTER_COMMIT)` +
-`@Async` (alarm kaydı bildirim yüzünden gecikmesin/geri alınmasın); Android'de `fire_alerts` IMPORTANCE_HIGH kanalı,
-yüksek öncelik + TTL; aynı kamera için bildirim yağmuru engeli; geçersiz token temizliği; Android 13+ `POST_NOTIFICATIONS`
-izni; Xiaomi'de otomatik başlatma + pil "Kısıtlama yok" gerekebilir; bildirime dokununca `AlertDetailScreen(alertId)` açılır
-(global `navigatorKey`). Firebase paket adı `com.coreai.wildfire`. Bunlar öneri; kararları yine Hasan verir.
+## Anlık bildirim (11. adım, tamamlandı)
+
+- Firebase projesi `wildfire-alerts-a2092`, Android paket adı `com.coreai.wildfire`. `firebase-admin` 9.9.0
+  (Firestore/Storage hariç tutuldu → bu yüzden `google-http-client-jackson2` ayrıca ekli; silinirse `NoClassDefFoundError: JacksonFactory`).
+- `FirebaseCredentialsCondition`: anahtar dosyası yoksa/okunamıyorsa WARN "Push notifications are DISABLED" ve Firebase
+  bean'leri oluşmaz; uygulama yine açılır, alarmlar kaydedilir. `PushNotificationService` `ObjectProvider` ile alır.
+- **Akış:** `AlertService.createFromFlask` → `AlertCreatedEvent` yayınlar → `AlertNotificationListener`
+  (`@Async` + `@TransactionalEventListener(AFTER_COMMIT)`; `@EnableAsync` ana sınıfta) → `PushNotificationService`.
+  İşlem geri alınırsa bildirim gitmez; FCM yavaşsa/hatalıysa poller beklemez.
+- **Alıcılar:** etkin (`enabled`) bütün kullanıcıların bütün cihazları (ADMIN + OPERATOR). `sendEachForMulticast`, 500'lük paketler.
+- **Mesaj:** notification ("Fire detected"/"Smoke detected", "Kamera adı · confidence N%") + data (`alertId`, `cameraId`, `type`);
+  Android: priority HIGH, TTL `notification.ttl=1h`, kanal `fire_alerts`, tag `camera-{id}` (aynı kameranın bildirimi öncekinin yerine geçer), renk `#D32F2F`.
+- **Yağmur koruması** (`NotificationThrottle`, bellekte): kamera başına `notification.camera-cooldown=60s`; SMOKE'tan sonra
+  gelen FIRE her zaman gider. Atlanan bildirimde alarm yine kaydedilir.
+- **Geçersiz token temizliği:** `UNREGISTERED` her zaman; `INVALID_ARGUMENT` sadece mesajda "registration token" geçiyorsa
+  (payload hatası bütün token'ları silmesin); hata kodu null ise silinmez.
+- ⚠️ **`Locale.setDefault(Locale.ROOT)`** `main()`'in başında: Türkçe locale'de Firebase SDK `HIGH`'ı "hıgh" yapıyordu, FCM bütün mesajları reddediyordu.
+- Log'a token'ın sadece ilk 8 karakteri yazılır.
 
 ## Bilinen sınırlamalar
 
 - `FlaskPoller`'ın son alarm durumu bellekte: mock'ta kamera alarmda kalırsa her yeniden başlatmada yeni alarm açılır.
 - Sayfalama offset tabanlı; liste açıkken yeni alarm gelince "Load more" bir öğeyi tekrar getirebilir (mobilde id ile ayıklanıyor).
 - NEW durumu süreyle değişmez (tasarım kararı: bakılmayan alarm kendiliğinden kapanmamalı).
+- Bildirim yağmuru koruması bellekte: Spring yeniden başlayınca sıfırlanır (en kötü ihtimalle bir fazla bildirim).
+- Bildirimler herkese gider; kamera/bölge bazlı abonelik yok (gerekirse FCM topic ya da kullanıcı-kamera tablosu).
