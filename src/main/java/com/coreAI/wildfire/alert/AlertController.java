@@ -23,10 +23,13 @@ public class AlertController {
 
     private final AlertQueryService alertQueryService;
     private final AlertStatusService alertStatusService;
+    private final AlertStatsService alertStatsService;
 
-    public AlertController(AlertQueryService alertQueryService, AlertStatusService alertStatusService) {
+    public AlertController(AlertQueryService alertQueryService, AlertStatusService alertStatusService,
+                           AlertStatsService alertStatsService) {
         this.alertQueryService = alertQueryService;
         this.alertStatusService = alertStatusService;
+        this.alertStatsService = alertStatsService;
     }
 
     // GET /api/alerts?status=NEW&page=0&size=20  (hepsi isteğe bağlı)
@@ -48,6 +51,14 @@ public class AlertController {
     @GetMapping("/summary")
     public AlertSummary summary() {
         return alertQueryService.summary();
+    }
+
+    // GET /api/alerts/stats?days=30&tz=Europe/Istanbul — kameralar sekmesindeki istatistikler (13.8)
+    // "stats" sabit yol olduğu için /{id}'den önce eşleşir
+    @GetMapping("/stats")
+    public AlertStats stats(@RequestParam(name = "days", defaultValue = "30") int days,
+                            @RequestParam(name = "tz", defaultValue = "UTC") String tz) {
+        return alertStatsService.stats(days, tz);
     }
 
     // GET /api/alerts/6/image — tespit anının fotoğrafı

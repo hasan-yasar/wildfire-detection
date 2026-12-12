@@ -52,4 +52,47 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
             GROUP BY a.camera.id
             """)
     List<CameraAlertCount> countByStatusPerCamera(@Param("status") AlertStatus status);
+
+    // --- İstatistikler (13.8): hepsi "since" anından sonraki tespitler (detected_at) üzerinde ---
+
+    // Gün + tür başına sayı. Native SQL: gün sınırı istemcinin saat diliminde çizilmeli
+    // (AT TIME ZONE), JPQL bunu taşınabilir şekilde yapamıyor. tz servis içinde doğrulanıyor.
+    @Query(value = """
+            SELECT to_char(a.detected_at AT TIME ZONE :tz, 'YYYY-MM-DD') AS day,
+                   a.type AS type,
+                   COUNT(*) AS count
+            FROM alerts a
+            WHERE a.detected_at >= :since
+            GROUP BY 1, 2
+            """, nativeQuery = true)
+    List<AlertStatsRows.DayTypeCount> countPerDayAndType(@Param("since") Instant since, @Param("tz") String tz);
+
+    @Query("""
+            SELECT new com.coreAI.wildfire.alert.AlertStatsRows$CameraTypeCount(a.camera.id, a.type, COUNT(a))
+            FROM Alert a
+            WHERE a.detectedAt >= :since
+            GROUP BY a.camera.id, a.type
+            """)
+    List<AlertStatsRows.CameraTypeCount> countPerCameraAndType(@Param("since") Instant since);
+
+    @Query("""
+            SELECT new com.coreAI.wildfire.alert.AlertStatsRows$StatusCount(a.status, COUNT(a))
+            FROM Alert a
+            WHERE a.detectedAt >= :since
+            GROUP BY a.status
+            """)
+    List<AlertStatsRows.StatusCount> countPerStatus(@Param("since") Instant since);
+
+    // AVG boş kümede NULL döner → Double (null olabilir)
+    @Query("SELECT AVG(a.timeToDetectionSec) FROM Alert a WHERE a.detectedAt >= :since")
+    Double averageTimeToDetection(@Param("since") Instant since);
+
+    // Müdahale süresi: sadece işaretlenmiş (NEW olmayan) alarmlar. İki zaman farkını saniyeye çevirmek
+    // veritabanına özgü (EXTRACT EPOCH) → native.
+    @Query(value = """
+            SELECT CAST(AVG(EXTRACT(EPOCH FROM (a.handled_at - a.detected_at))) AS double precision)
+            FROM alerts a
+            WHERE a.detected_at >= :since AND a.status <> 'NEW' AND a.handled_at IS NOT NULL
+            """, nativeQuery = true)
+    Double averageResponseSeconds(@Param("since") Instant since);
 }
