@@ -10,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 import jakarta.persistence.LockModeType;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 public interface AlertRepository extends JpaRepository<Alert, Long> {
@@ -41,4 +42,14 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
     long countByStatus(AlertStatus status);              // Aktif (NEW) alarm sayısı
     long countByReceivedAtAfter(Instant since);          // Son 24 saatteki alarm sayısı
     Optional<Alert> findFirstByOrderByReceivedAtDesc();  // En son alarm (zamanı için)
+
+    // --- Kamera ızgarası için: kamera başına belirli durumdaki alarm sayısı ---
+    // Tek sorgu: SELECT camera_id, count(*) ... GROUP BY camera_id. Alarmı olmayan kamera listede hiç yer almaz.
+    @Query("""
+            SELECT new com.coreAI.wildfire.alert.CameraAlertCount(a.camera.id, COUNT(a))
+            FROM Alert a
+            WHERE a.status = :status
+            GROUP BY a.camera.id
+            """)
+    List<CameraAlertCount> countByStatusPerCamera(@Param("status") AlertStatus status);
 }

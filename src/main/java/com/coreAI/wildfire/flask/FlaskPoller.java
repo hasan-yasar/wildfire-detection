@@ -9,6 +9,7 @@ import org.springframework.web.client.RestClientException;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Her saniye Flask'ın durumunu okur ve "normalden alarma geçiş" anını yakalar.
@@ -21,10 +22,17 @@ public class FlaskPoller {
     private final FlaskClient flaskClient;
     private final AlertService alertService;
 
-    // Her kameranın bir önceki yoklamadaki alarm durumu
+    // Her kameranın bir önceki yoklamadaki alarm durumu (yükselen kenarı bulmak için).
+    // Sadece poller'ın kendi thread'i dokunuyor → düz HashMap yeterli.
     private final Map<Integer, Boolean> lastAlarmState = new HashMap<>();
-    // Flask'a son yoklamada ulaşılabildi mi? (log'u her saniye doldurmamak için)
-    private boolean flaskReachable = true;
+
+    // Flask'ın son yoklamada söylediği alarm durumu (GET /api/cameras için).
+    // Bunu HTTP istekleri BAŞKA thread'lerden okuyor → ConcurrentHashMap (HashMap aynı anda
+    // yazılıp okunursa bozuk/eski veri görülebilir).
+    private final Map<Integer, Boolean> liveAlarms = new ConcurrentHashMap<>();
+
+    // Flask'a son yoklamada ulaşılabildi mi? volatile: bir thread'in yazdığını diğerleri hemen görsün.
+    private volatile boolean flaskReachable = true;
 
     public FlaskPoller(FlaskClient flaskClient, AlertService alertService) {
         this.flaskClient = flaskClient;
@@ -53,6 +61,8 @@ public class FlaskPoller {
         }
 
         for (FlaskCameraState camera : status.cameras()) {
+            liveAlarms.put(camera.camId(), camera.alarm());
+
             boolean wasAlarm = lastAlarmState.getOrDefault(camera.camId(), false);
             boolean isAlarm = camera.alarm();
 
@@ -68,6 +78,14 @@ public class FlaskPoller {
             }
             lastAlarmState.put(camera.camId(), isAlarm);
         }
+    }
+
+    /**
+     * Kameraların şu anki alarm durumu (kamera id → alarm var mı).
+     * Flask'a ulaşılamıyorsa ya da henüz hiç yoklama yapılmadıysa boş map: "bilmiyoruz" demek.
+     */
+    public Map<Integer, Boolean> currentAlarms() {
+        return flaskReachable ? Map.copyOf(liveAlarms) : Map.of();
     }
 
     /** Görüntü alınamazsa null döner; alarm yine de kaydedilir. */
