@@ -53,14 +53,14 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 
 ## Mimari
 
-- **Paketleme özelliğe göre:** `alert/`, `auth/`, `camera/`, `common/` (+`common/error/`), `device/`, `flask/`, `image/`, `notification/`, `security/`, `stream/`, `user/`.
+- **Paketleme özelliğe göre:** `alert/`, `auth/`, `camera/`, `common/` (+`common/error/`), `device/`, `flask/`, `image/`, `invite/`, `notification/`, `security/`, `stream/`, `user/`.
 - **Akış:** `FlaskPoller` (`@Scheduled`, 1 sn) → `/api/status` → sadece **yükselen kenarda** (`alarm` false→true)
   `AlertService` kayıt açar (event_id UNIQUE = idempotency) → fotoğraf işlem **dışında** indirilir (`ImageStorageService`,
   `./data/images`, UUID ad, JPEG magic number, 5 MB).
 - **Okuma/yazma ayrı servis:** `AlertService` (poller yazar), `AlertQueryService` (uygulama okur), `AlertStatusService` (operatör durumu değiştirir).
 - Entity servisten dışarı çıkmaz; controller'a DTO (record) gider (`AlertResponse`: `eventId`/`imageFile` yok, `hasImage` var).
 - Flyway şemayı yönetir, `ddl-auto=validate`. Migration'lar: V1 cameras+alerts, V2 zamansal metrikler,
-  V3 users+refresh_tokens, V4 device_tokens. **Yeni tablo = yeni V5…; eski migration'a dokunma.**
+  V3 users+refresh_tokens, V4 device_tokens, V5 users.first_name/last_name + invite_codes. **Yeni tablo = yeni V6…; eski migration'a dokunma.**
 - Zamanlar `TIMESTAMPTZ`/`Instant` (UTC), API'de ISO-8601 `...Z`; yerel saate çeviri telefonda.
 
 ## API
@@ -71,7 +71,8 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 | `POST /api/auth/login` | herkes | `{username,password}` → `{accessToken, tokenType, expiresIn, refreshToken}` |
 | `POST /api/auth/refresh` | herkes | `{refreshToken}` → yeni çift (rotasyon) |
 | `POST /api/auth/logout` | herkes | `{refreshToken}` → 204, zinciri iptal eder |
-| `GET /api/auth/me` | giriş | `{username, role}` |
+| `POST /api/auth/register` | herkes | `{firstName,lastName,inviteCode,password}` → 201 `{username, role, accessToken, tokenType, expiresIn, refreshToken}` (otomatik giriş). Kullanıcı adı ad soyaddan, rol koddan |
+| `GET /api/auth/me` | giriş | `{username, role, firstName, lastName}` (ad soyad eski kullanıcılarda null) |
 | `GET /api/cameras` | giriş | etkin kameralar: `{id, name, liveAlarm, openAlerts}`; `liveAlarm` poller'ın bellekteki son durumu, Flask'a ulaşılamıyorsa `null`; `openAlerts` = NEW sayısı |
 | `GET /api/cameras/{id}/stream` | giriş | canlı MJPEG (`multipart/x-mixed-replace; boundary=frame`, her parçada Content-Length), en fazla 5 dk; 404 / 429 / 503 |
 | `GET /api/alerts?status=&page=&size=` | giriş | `PageResponse` (`items,page,size,totalElements,hasNext`), size 1–50, en yeni üstte |
@@ -79,7 +80,9 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 | `GET /api/alerts/{id}`, `/summary`, `/{id}/image` | giriş | image: JPEG, `Cache-Control` 7 gün private |
 | `PATCH /api/alerts/{id}/status` | giriş | `{status}`; `handledBy` **token'dan** (`jwt.getSubject()`) |
 | `PUT /api/devices`, `DELETE /api/devices` | giriş | `{token}` (FCM, ≤512) → 204. PUT = upsert (token başka kullanıcıdaysa bu kullanıcıya geçer); DELETE sadece kendi token'ını siler |
-| `POST /api/users`, `GET /api/users` | ADMIN | kullanıcı ekleme (201) / listeleme; açık kayıt yok |
+| `POST /api/users`, `GET /api/users` | ADMIN | kullanıcı ekleme (201) / listeleme (ad soyad dahil) |
+| `PATCH /api/users/{id}`, `DELETE /api/users/{id}` | ADMIN | `{enabled}` → aç/kapat; silme kalıcı (204). Kendine 400 |
+| `POST /api/invites`, `GET /api/invites`, `DELETE /api/invites/{id}` | ADMIN | `{role}` → 201 `{id, code: "K7QM-2XPA", role, expiresAt}` (tam kod sadece burada); liste son 30 gün (`codeHint`, `status` ACTIVE/USED/EXPIRED/REVOKED); iptal 204, kullanılmışsa 409 |
 
 **Alarm durum kuralları** (`AlertStatusService`): NEW → ACKNOWLEDGED/FALSE_ALARM herkes; zaten işaretliyse **409**
 ("Alert is already acknowledged by ali"); → NEW (reopen) **sadece ADMIN** (operatöre 403). `SELECT … FOR UPDATE` ile yarış önlenir.
@@ -108,6 +111,8 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 
 - Backend'i Claude curl ile test eder; her senaryo için beklenen HTTP kodunu önceden söyler.
 - Token alma: `.env`'i kabuğa yükle, `POST /api/auth/login`, cevaptan `accessToken`'ı `python3 -I -c` ile ayıkla.
+- Kullanıcılar (15. adımdan sonra): `admin` (ADMIN), `ali` (OPERATOR), `hasan.yasar` (OPERATOR, Hasan'ın kayıtla açtığı hesap;
+  telefonda pasif yapma testi için kapatıldı). Davet kodu #7 (…S5QT, OPERATOR) açık bırakıldı.
 - Test sonunda veriyi geri al (örn. değiştirilen alarm durumları). Orijinal test verisi: alarmlar #3–#10;
   #4 ACKNOWLEDGED (handled_by `test`), #5 FALSE_ALARM (`test`), #10 ACKNOWLEDGED (`ali`, Hasan 13. adımda işaretledi),
   diğerleri NEW. 11. adımın test alarmları (#11–#23) ve fotoğrafları 12 Aralık'ta silindi; 12. adımın (#24–#31) ve
@@ -115,7 +120,6 @@ kaydediyor ve mobil uygulamaya API sunuyor.
   istatistiklerin 7 günlük görünümü bu yüzden boş.
 - Bildirim testi: `curl -s -o /dev/null -X POST localhost:5050/mock/fire/3`, birkaç sn sonra `/mock/clear/3`. Aynı kamera
   60 sn içinde ikinci bildirimi almaz (yağmur koruması): art arda testlerde **kamerayı değiştir** (1–4).
-- Kullanıcılar: `admin` (ADMIN), `ali` (OPERATOR, test için).
 
 ## Durum ve yol haritası
 
@@ -127,7 +131,8 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 | 11 | Firebase Cloud Messaging: yeni alarmda anlık bildirim (ön plan / arka plan / kapalı), dokununca detay ekranı | ✅ (12 Aralık 2026; backend `69508c0`, mobil `f640c59`) |
 | 12 | Canlı yayın (backend aktarıcı) + mobilde alt sekmeler, 2×2 canlı ızgara, çift dokunuşla yatay tam ekran | ✅ (12 Aralık 2026; backend `61eba78`, mobil `024702e`) |
 | 13 | Arayüz: koyu/açık tema, Inter, iskelet/hata ekranları, gruplu alarm listesi, detay + fotoğraf görüntüleyici, giriş, ikon + CoreAI splash, kameralar altında istatistikler (`/api/alerts/stats`), tam ekranda gizlenen şerit | ✅ (12 Aralık 2026; backend `03fda1b`, mobil `7f21084`) |
-| **14** | **Ferit'in gerçek linki, uçtan uca test (IP limiter'ı proxy durumuna göre gözden geçir)** | ⏳ **SIRADAKİ** |
+| 15 | Davet koduyla kayıt + admin kullanıcı yönetimi (aç/kapat, sil, davet kodu) | ✅ (12 Aralık 2026; backend `1150686`, mobil `424aea9`) |
+| **14** | **Ferit'in gerçek linki, uçtan uca test (IP limiter'ı proxy durumuna göre gözden geçir). Hasan'ın kararı: uygulama tamamen bitince EN SON yapılacak** | ⏳ (son adım) |
 
 ## Anlık bildirim (11. adım, tamamlandı)
 
@@ -166,6 +171,23 @@ kaydediyor ve mobil uygulamaya API sunuyor.
   fotoğraf yanıtında `Cache-Control` yanında `Pragma: no-cache`/`Expires: 0` da var (zararsız).
 - Testte: `curl -N -m 3 -H "Authorization: Bearer $TOKEN" localhost:8080/api/cameras/1/stream -o /dev/null`; 5 dk sınırını
   denemek için `.env`'e geçici `camera.stream.max-duration=20s`. `MjpegParserTest` (3 test).
+
+## Kayıt ve kullanıcı yönetimi (15. adım, tamamlandı)
+
+- **Açık kayıt yok, davet kodu var:** ADMIN rol seçip kod üretir (`invite/`), kişi ad + soyad + kod + şifre ile kayıt olur,
+  rolü koddan gelir. Kod `K7QM-2XPA` biçiminde (31 harflik alfabe, 0/O/1/I/L yok), **tek kullanımlık, 7 gün** (`invite.ttl`).
+  DB'de sadece SHA-256 hash + son 4 karakter (`code_hint`); tam kod log'a da yazılmaz. Kullanıcı büyük/küçük harf, tire, boşluk fark etmez.
+- `RegistrationService`: tek işlemde kod `FOR UPDATE` kilitlenir (`InviteService.lockActive`, `Propagation.MANDATORY`) → kullanıcı
+  eklenir → kod `used_by` işaretlenir → oturum açılır. Hata olursa kod harcanmaz. Yanlış kod girişle **aynı IP sınırına** sayılır;
+  yok/süresi dolmuş/kullanılmış/iptal hepsine aynı 400 mesajı.
+- **Kullanıcı adı ad soyaddan** (`UsernameGenerator`): Türkçe harfler çevrilir (NFD + `ı` elle), boşluk/tire atılır,
+  `ahmetcan.yilmaz`; çakışırsa `ali.yilmaz2`. Kayıt ekranı üretilen adı gösterir.
+- **Pasif = hemen düşer** (Hasan'ın kararı): `ActiveUserCheck` her istekte (JWT converter'da) kullanıcının var ve etkin olduğunu
+  kontrol eder (60 sn önbellek, aç/kapat/silmede `evict`) → değilse 401. Kapatınca bütün refresh token'ları iptal edilir.
+  Token'ın `iat`'i kullanıcının `created_at`'inden eskiyse de red (silinip aynı adla yeniden kayıt olunursa eski token geçmesin).
+- Admin kendini kapatamaz/silemez (400) → her zaman en az bir etkin admin kalır, ayrı "son admin" kontrolü gerekmez.
+- Silme kalıcı: refresh/device token'lar `ON DELETE CASCADE`; `alerts.handled_by` ve `invite_codes.used_by` metin olarak kalır.
+- `UsernameGeneratorTest` (3 test).
 
 ## Bilinen sınırlamalar
 
