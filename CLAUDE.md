@@ -75,6 +75,7 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 | `GET /api/cameras` | giriş | etkin kameralar: `{id, name, liveAlarm, openAlerts}`; `liveAlarm` poller'ın bellekteki son durumu, Flask'a ulaşılamıyorsa `null`; `openAlerts` = NEW sayısı |
 | `GET /api/cameras/{id}/stream` | giriş | canlı MJPEG (`multipart/x-mixed-replace; boundary=frame`, her parçada Content-Length), en fazla 5 dk; 404 / 429 / 503 |
 | `GET /api/alerts?status=&page=&size=` | giriş | `PageResponse` (`items,page,size,totalElements,hasNext`), size 1–50, en yeni üstte |
+| `GET /api/alerts/stats?days=&tz=` | giriş | `days` 1–90 (varsayılan 30), `tz` sadece bölge adı (`Europe/Istanbul`; `GMT+3` → 400, PostgreSQL işareti ters yorumlar). Günlük (eksik gün 0), kamera başına (etkin hepsi), durum sayıları, `falseAlarmRate` (işaretlenenler içinde), `avgDetectionSeconds`, `avgResponseSeconds` (null olabilir). `AlertStatsService` |
 | `GET /api/alerts/{id}`, `/summary`, `/{id}/image` | giriş | image: JPEG, `Cache-Control` 7 gün private |
 | `PATCH /api/alerts/{id}/status` | giriş | `{status}`; `handledBy` **token'dan** (`jwt.getSubject()`) |
 | `PUT /api/devices`, `DELETE /api/devices` | giriş | `{token}` (FCM, ≤512) → 204. PUT = upsert (token başka kullanıcıdaysa bu kullanıcıya geçer); DELETE sadece kendi token'ını siler |
@@ -108,8 +109,10 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 - Backend'i Claude curl ile test eder; her senaryo için beklenen HTTP kodunu önceden söyler.
 - Token alma: `.env`'i kabuğa yükle, `POST /api/auth/login`, cevaptan `accessToken`'ı `python3 -I -c` ile ayıkla.
 - Test sonunda veriyi geri al (örn. değiştirilen alarm durumları). Orijinal test verisi: alarmlar #3–#10;
-  #4 ACKNOWLEDGED (handled_by `test`), #5 FALSE_ALARM (`test`), diğerleri NEW. 11. adımın test alarmları (#11–#23) ve
-  fotoğrafları 12 Aralık'ta silindi; 12. adımın test alarmları (#24–#31) da silindi, yeni alarmlar #32'den başlar.
+  #4 ACKNOWLEDGED (handled_by `test`), #5 FALSE_ALARM (`test`), #10 ACKNOWLEDGED (`ali`, Hasan 13. adımda işaretledi),
+  diğerleri NEW. 11. adımın test alarmları (#11–#23) ve fotoğrafları 12 Aralık'ta silindi; 12. adımın (#24–#31) ve
+  13. adımın (#32) test alarmları da silindi, yeni alarmlar #33'ten başlar. Bütün test alarmları 30 Kasım–1 Aralık'ta:
+  istatistiklerin 7 günlük görünümü bu yüzden boş.
 - Bildirim testi: `curl -s -o /dev/null -X POST localhost:5050/mock/fire/3`, birkaç sn sonra `/mock/clear/3`. Aynı kamera
   60 sn içinde ikinci bildirimi almaz (yağmur koruması): art arda testlerde **kamerayı değiştir** (1–4).
 - Kullanıcılar: `admin` (ADMIN), `ali` (OPERATOR, test için).
@@ -123,8 +126,8 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 | 10 | Güvenlik: JWT + refresh, roller, Problem Details, PATCH status, brute force; mobilde giriş, token yenileme, durum butonları | ✅ (7 Aralık 2026; backend `5cefb41`, mobil `43eac71`) |
 | 11 | Firebase Cloud Messaging: yeni alarmda anlık bildirim (ön plan / arka plan / kapalı), dokununca detay ekranı | ✅ (12 Aralık 2026; backend `69508c0`, mobil `f640c59`) |
 | 12 | Canlı yayın (backend aktarıcı) + mobilde alt sekmeler, 2×2 canlı ızgara, çift dokunuşla yatay tam ekran | ✅ (12 Aralık 2026; backend `61eba78`, mobil `024702e`) |
-| **13** | **Arayüzü profesyonelleştirme** | ⏳ **SIRADAKİ** |
-| 14 | Ferit'in gerçek linki, uçtan uca test (IP limiter'ı proxy durumuna göre gözden geçir) | ⏳ |
+| 13 | Arayüz: koyu/açık tema, Inter, iskelet/hata ekranları, gruplu alarm listesi, detay + fotoğraf görüntüleyici, giriş, ikon + CoreAI splash, kameralar altında istatistikler (`/api/alerts/stats`), tam ekranda gizlenen şerit | ✅ (12 Aralık 2026; backend `03fda1b`, mobil `7f21084`) |
+| **14** | **Ferit'in gerçek linki, uçtan uca test (IP limiter'ı proxy durumuna göre gözden geçir)** | ⏳ **SIRADAKİ** |
 
 ## Anlık bildirim (11. adım, tamamlandı)
 
