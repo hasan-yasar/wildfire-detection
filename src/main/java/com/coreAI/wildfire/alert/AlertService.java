@@ -7,6 +7,7 @@ import com.coreAI.wildfire.flask.FlaskProperties;
 import com.coreAI.wildfire.image.ImageStorageService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,13 +27,16 @@ public class AlertService {
     private final CameraRepository cameraRepository;
     private final FlaskProperties flaskProperties;
     private final ImageStorageService imageStorageService;
+    private final ApplicationEventPublisher eventPublisher;
 
     public AlertService(AlertRepository alertRepository, CameraRepository cameraRepository,
-                        FlaskProperties flaskProperties, ImageStorageService imageStorageService) {
+                        FlaskProperties flaskProperties, ImageStorageService imageStorageService,
+                        ApplicationEventPublisher eventPublisher) {
         this.alertRepository = alertRepository;
         this.cameraRepository = cameraRepository;
         this.flaskProperties = flaskProperties;
         this.imageStorageService = imageStorageService;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -77,6 +81,11 @@ public class AlertService {
         log.info("New alert #{}: camera {} ({}), type={}, confidence={}, image={}",
                 alert.getId(), camera.getId(), camera.getName(), type, state.confidence(),
                 imageFile != null ? imageFile : "none");
+
+        // "Alarm oluştu" ilanı. Dinleyiciler (bildirim) bunu işlem COMMIT olduktan sonra alır;
+        // kayıt geri alınırsa (rollback) olay hiç teslim edilmez → var olmayan alarm için bildirim gitmez.
+        eventPublisher.publishEvent(new AlertCreatedEvent(
+                alert.getId(), camera.getId(), camera.getName(), type, state.confidence(), alert.getDetectedAt()));
         return Optional.of(alert);
     }
 

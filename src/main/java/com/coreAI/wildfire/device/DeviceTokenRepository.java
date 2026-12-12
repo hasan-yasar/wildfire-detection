@@ -5,6 +5,9 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
+import java.util.List;
+
 public interface DeviceTokenRepository extends JpaRepository<DeviceToken, Long> {
 
     /**
@@ -22,6 +25,15 @@ public interface DeviceTokenRepository extends JpaRepository<DeviceToken, Long> 
                     last_seen_at = now()
             """, nativeQuery = true)
     int upsert(@Param("username") String username, @Param("token") String token);
+
+    /** Bildirim alıcıları: hesabı açık (enabled) bütün kullanıcıların bütün cihazları (11. adım kararı: herkes). */
+    @Query("SELECT d.token FROM DeviceToken d WHERE d.user.enabled = true")
+    List<String> findAllActiveTokens();
+
+    /** FCM'in "geçersiz" dediği token'ları sil (11.3). */
+    @Modifying
+    @Query("DELETE FROM DeviceToken d WHERE d.token IN :tokens")
+    int deleteByTokenIn(@Param("tokens") Collection<String> tokens);
 
     /** Sadece KENDİ token'ını silebilir: başkasının token'ını bilen biri onun bildirimlerini kapatamasın. */
     @Modifying
