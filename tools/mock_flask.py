@@ -44,6 +44,11 @@ STREAM_FPS = 10
 FRAMES_DIR = Path(__file__).parent / "mock_frames"
 
 
+def log(message):
+    """Saatli log (milisaniyeyle): açılış/kapanış sırasını görebilmek için."""
+    print(f"{datetime.now().strftime('%H:%M:%S.%f')[:-3]} {message}", flush=True)
+
+
 def load_frames(cam_id):
     """Kameranın karelerini belleğe yükler (kamera başına ~7 MB); yoksa sabit resim."""
     files = sorted((FRAMES_DIR / f"cam{cam_id}").glob("*.jpg"))
@@ -136,7 +141,7 @@ class Handler(BaseHTTPRequestHandler):
         action, cam_id = m.group(1), int(m.group(2))
         with lock:
             alarms[cam_id] = None if action == "clear" else action
-        print(f"[MOCK] Camera {cam_id} -> {action.upper()}")
+        log(f"[MOCK] Camera {cam_id} -> {action.upper()}")
         self.send_json(200, camera_state(cam_id))
 
     def stream(self, cam_id):
@@ -149,7 +154,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         with lock:
             active_streams += 1
-            print(f"[MOCK] Stream camera {cam_id} opened (active: {active_streams})")
+            log(f"[MOCK] Stream camera {cam_id} opened (active: {active_streams})")
         try:
             while True:
                 frame = current_frame(cam_id)
@@ -161,7 +166,7 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             with lock:
                 active_streams -= 1
-                print(f"[MOCK] Stream camera {cam_id} closed (active: {active_streams})")
+                log(f"[MOCK] Stream camera {cam_id} closed (active: {active_streams})")
 
     def send_json(self, code, body):
         data = json.dumps(body).encode()
