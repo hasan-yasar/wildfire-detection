@@ -45,12 +45,15 @@ kaydediyor ve mobil uygulamaya API sunuyor.
   - Başlat: `docker compose up -d` · Sorgu: `docker exec wildfire-postgres psql -U wildfire -d wildfire -c "..."`
   - Veritabanı saatleri UTC (Mac UTC+3).
 - Mock Flask: `cd tools && python3 mock_flask.py` (port 5050). Ferit'in gerçek linki gelince sadece `flask.base-url` değişir.
-  Alarmda kalan kamerayı sustur: `curl -X POST localhost:5050/mock/clear/1`
-- Telefon ağdan bağlanıyor: Mac IP'si değişebilir (`ipconfig getifaddr en0`); uygulamada sunucu adresi ayarlanabilir.
+  Alarmda kalan kamerayı sustur: `curl -X POST localhost:5050/mock/clear/1`. Log'lar saatli (milisaniye); yayın açılış/kapanışı
+  `[MOCK] Stream camera N opened/closed (active: n)`. `/video_feed/<id>` MJPEG 10 fps; kareler `tools/mock_frames/cam<id>/*.jpg`
+  (gitignore'da, 29 MB; Ferit'in 2×2 panel kaydından `tools/extract_mock_frames.swift` ile kesildi), yoksa gömülü tek JPEG.
+- Telefon backend'e **`http://localhost:8080`** ile bağlanır (adb reverse; ayrıntı mobil CLAUDE.md "Ortam"):
+  `~/Downloads/wildfire-mobile/tools/adb_reverse.sh --watch` bir terminalde açık kalsın. adb yolu `~/Library/Android/sdk/platform-tools/adb`.
 
 ## Mimari
 
-- **Paketleme özelliğe göre:** `alert/`, `auth/`, `camera/`, `common/` (+`common/error/`), `device/`, `flask/`, `image/`, `notification/`, `security/`, `user/`.
+- **Paketleme özelliğe göre:** `alert/`, `auth/`, `camera/`, `common/` (+`common/error/`), `device/`, `flask/`, `image/`, `notification/`, `security/`, `stream/`, `user/`.
 - **Akış:** `FlaskPoller` (`@Scheduled`, 1 sn) → `/api/status` → sadece **yükselen kenarda** (`alarm` false→true)
   `AlertService` kayıt açar (event_id UNIQUE = idempotency) → fotoğraf işlem **dışında** indirilir (`ImageStorageService`,
   `./data/images`, UUID ad, JPEG magic number, 5 MB).
@@ -69,6 +72,8 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 | `POST /api/auth/refresh` | herkes | `{refreshToken}` → yeni çift (rotasyon) |
 | `POST /api/auth/logout` | herkes | `{refreshToken}` → 204, zinciri iptal eder |
 | `GET /api/auth/me` | giriş | `{username, role}` |
+| `GET /api/cameras` | giriş | etkin kameralar: `{id, name, liveAlarm, openAlerts}`; `liveAlarm` poller'ın bellekteki son durumu, Flask'a ulaşılamıyorsa `null`; `openAlerts` = NEW sayısı |
+| `GET /api/cameras/{id}/stream` | giriş | canlı MJPEG (`multipart/x-mixed-replace; boundary=frame`, her parçada Content-Length), en fazla 5 dk; 404 / 429 / 503 |
 | `GET /api/alerts?status=&page=&size=` | giriş | `PageResponse` (`items,page,size,totalElements,hasNext`), size 1–50, en yeni üstte |
 | `GET /api/alerts/{id}`, `/summary`, `/{id}/image` | giriş | image: JPEG, `Cache-Control` 7 gün private |
 | `PATCH /api/alerts/{id}/status` | giriş | `{status}`; `handledBy` **token'dan** (`jwt.getSubject()`) |
@@ -104,7 +109,7 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 - Token alma: `.env`'i kabuğa yükle, `POST /api/auth/login`, cevaptan `accessToken`'ı `python3 -I -c` ile ayıkla.
 - Test sonunda veriyi geri al (örn. değiştirilen alarm durumları). Orijinal test verisi: alarmlar #3–#10;
   #4 ACKNOWLEDGED (handled_by `test`), #5 FALSE_ALARM (`test`), diğerleri NEW. 11. adımın test alarmları (#11–#23) ve
-  fotoğrafları 12 Aralık'ta silindi; yeni alarmlar #24'ten başlar.
+  fotoğrafları 12 Aralık'ta silindi; 12. adımın test alarmları (#24–#31) da silindi, yeni alarmlar #32'den başlar.
 - Bildirim testi: `curl -s -o /dev/null -X POST localhost:5050/mock/fire/3`, birkaç sn sonra `/mock/clear/3`. Aynı kamera
   60 sn içinde ikinci bildirimi almaz (yağmur koruması): art arda testlerde **kamerayı değiştir** (1–4).
 - Kullanıcılar: `admin` (ADMIN), `ali` (OPERATOR, test için).
@@ -117,8 +122,8 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 | 9 | Flutter: bağlantı, özet kartı, filtreli/sayfalı liste, fotoğraflı detay | ✅ |
 | 10 | Güvenlik: JWT + refresh, roller, Problem Details, PATCH status, brute force; mobilde giriş, token yenileme, durum butonları | ✅ (7 Aralık 2026; backend `5cefb41`, mobil `43eac71`) |
 | 11 | Firebase Cloud Messaging: yeni alarmda anlık bildirim (ön plan / arka plan / kapalı), dokununca detay ekranı | ✅ (12 Aralık 2026; backend `69508c0`, mobil `f640c59`) |
-| **12** | **Canlı yayın (Ferit'in `/video_feed/{id}` MJPEG; doğrudan mı, backend proxy mi — karar verilecek)** | ⏳ **SIRADAKİ** |
-| 13 | Arayüzü profesyonelleştirme | ⏳ |
+| 12 | Canlı yayın (backend aktarıcı) + mobilde alt sekmeler, 2×2 canlı ızgara, çift dokunuşla yatay tam ekran | ✅ (12 Aralık 2026; backend `61eba78`, mobil `024702e`) |
+| **13** | **Arayüzü profesyonelleştirme** | ⏳ **SIRADAKİ** |
 | 14 | Ferit'in gerçek linki, uçtan uca test (IP limiter'ı proxy durumuna göre gözden geçir) | ⏳ |
 
 ## Anlık bildirim (11. adım, tamamlandı)
@@ -140,6 +145,25 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 - ⚠️ **`Locale.setDefault(Locale.ROOT)`** `main()`'in başında: Türkçe locale'de Firebase SDK `HIGH`'ı "hıgh" yapıyordu, FCM bütün mesajları reddediyordu.
 - Log'a token'ın sadece ilk 8 karakteri yazılır.
 
+## Canlı yayın (12. adım, tamamlandı)
+
+- **Karar: backend aktarıcı (proxy)**, telefon Flask'a doğrudan bağlanmaz: Flask adresi/ağı gizli kalır, JWT ile korunur,
+  kamera başına Flask'a **tek** bağlantı (Ferit'in sunucusu izleyici sayısıyla yüklenmez).
+- `stream/CameraRelay`: kamera başına bir okuyucu thread (`relay-camera-N`, platform daemon) `FLASK/video_feed/{id}`'yi okur,
+  `MjpegParser` (FF D8…FF D9) ile son kareyi tutar; izleyiciler `wait/notifyAll` ile en yeni kareyi alır (yavaş izleyici kare atlar,
+  kimseyi bekletmez). Son izleyici çıkınca Flask bağlantısı kapanır; koparsa 1 sn'de bir yeniden dener.
+  `HttpURLConnection` + okuma zaman aşımı + `disconnect()` (Spring'in `SimpleClientHttpResponse`'u kapatırken akışı sonuna kadar okuyordu).
+- `stream/StreamRelayService.open`: kamera yoksa 404 → slot ayır (kullanıcı başına 8, toplam 30; aşılırsa **429** + Retry-After 5 sn) →
+  ilk kare 5 sn'de gelmezse **503** "Camera stream is unavailable". `StreamingResponseBody` yayını **5 dk**'da düzgünce bitirir
+  (JWT sadece bağlanırken kontrol ediliyor; uygulama yeniden bağlanır, token o sırada tekrar doğrulanır).
+- `stream/StreamAsyncConfig`: yayınlar için **ayrı** MVC async executor (maxViewers+2, kuyruk yok; varsayılan executor @Async
+  bildirimlerle paylaşılıyor) + Tomcat async timeout = maxDuration + readTimeout + 30 sn. Ayarlar `camera.stream.*` (`StreamProperties`).
+- ⚠️ **`HeaderWriterFilter.setShouldWriteHeadersEagerly(true)`** (`SecurityConfig`): güvenlik başlıkları yanıt commit edilirken
+  yazılıyordu; yayın thread'i ilk flush'ı yaparken istek thread'i de başlık yazınca Tomcat `MimeHeaders` NPE veriyordu. Yan etki:
+  fotoğraf yanıtında `Cache-Control` yanında `Pragma: no-cache`/`Expires: 0` da var (zararsız).
+- Testte: `curl -N -m 3 -H "Authorization: Bearer $TOKEN" localhost:8080/api/cameras/1/stream -o /dev/null`; 5 dk sınırını
+  denemek için `.env`'e geçici `camera.stream.max-duration=20s`. `MjpegParserTest` (3 test).
+
 ## Bilinen sınırlamalar
 
 - `FlaskPoller`'ın son alarm durumu bellekte: mock'ta kamera alarmda kalırsa her yeniden başlatmada yeni alarm açılır.
@@ -147,3 +171,5 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 - NEW durumu süreyle değişmez (tasarım kararı: bakılmayan alarm kendiliğinden kapanmamalı).
 - Bildirim yağmuru koruması bellekte: Spring yeniden başlayınca sıfırlanır (en kötü ihtimalle bir fazla bildirim).
 - Bildirimler herkese gider; kamera/bölge bazlı abonelik yok (gerekirse FCM topic ya da kullanıcı-kamera tablosu).
+- Yayın izleyici sınırları bellekte ve tek sunucu için; JWT süresi yayın sırasında dolarsa yayın 5 dk sınırına kadar sürer.
+- Mock yayını videoyu döngüyle oynatır; gerçek kameradaki gecikme/kesinti 14. adımda Ferit'in bulut linkiyle görülecek.
