@@ -2,6 +2,8 @@ package com.coreAI.wildfire.security;
 
 import com.coreAI.wildfire.user.UserRepository;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -52,5 +54,18 @@ public class ActiveUserCheck {
     /** Kullanıcı açıldı/kapandı/silindi ya da şifresi değişti: önbellekteki eski bilgiyi at */
     public void evict(String username) {
         cache.remove(username);
+    }
+
+    /**
+     * İşlem içinden çağır: önbellek COMMIT'ten sonra temizlenir. Önce silinseydi araya giren bir istek eski bilgiyi
+     * veritabanından okuyup 60 sn daha saklayabilirdi.
+     */
+    public void evictAfterCommit(String username) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                evict(username);
+            }
+        });
     }
 }

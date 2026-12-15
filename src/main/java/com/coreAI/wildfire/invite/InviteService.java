@@ -1,5 +1,6 @@
 package com.coreAI.wildfire.invite;
 
+import com.coreAI.wildfire.common.OneTimeCode;
 import com.coreAI.wildfire.common.error.ConflictException;
 import com.coreAI.wildfire.common.error.NotFoundException;
 import com.coreAI.wildfire.user.Role;
@@ -10,29 +11,19 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.HexFormat;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
 
 /**
- * Davet kodları (15. adım). Kod biçimi: "K7QM-2XPA" — 8 karakter, karışan harfler yok (0/O, 1/I/L).
- * 31 karakterlik alfabe → 31^8 ≈ 850 milyar ihtimal; kayıt denemeleri IP başına sınırlı olduğu için tahmin edilemez.
+ * Davet kodları (15. adım). Kod biçimi ve hash: {@link OneTimeCode}.
  */
 @Service
 public class InviteService {
 
     private static final Logger log = LoggerFactory.getLogger(InviteService.class);
-    private static final String ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-    private static final int CODE_LENGTH = 8;
     private static final Duration LIST_WINDOW = Duration.ofDays(30); // listede son 30 günün kodları
-    private static final SecureRandom RANDOM = new SecureRandom();
 
     private final InviteCodeRepository inviteCodeRepository;
     private final Duration ttl;
@@ -44,13 +35,13 @@ public class InviteService {
 
     @Transactional
     public InviteCreatedResponse create(Role role, String createdBy) {
-        String code = randomCode();
+        String code = OneTimeCode.random();
         Instant now = Instant.now();
-        InviteCode invite = new InviteCode(hash(code), code.substring(CODE_LENGTH - 4), role, createdBy, now, now.plus(ttl));
+        InviteCode invite = new InviteCode(OneTimeCode.hash(code), code.substring(OneTimeCode.LENGTH - 4), role, createdBy, now, now.plus(ttl));
         inviteCodeRepository.save(invite);
         // Kodun kendisi log'a yazılmaz (log'u okuyan biri kayıt olamasın); sadece ipucu
         log.info("Invite …{} ({}) created by '{}', expires {}", invite.getCodeHint(), role, createdBy, invite.getExpiresAt());
-        return new InviteCreatedResponse(invite.getId(), format(code), role, invite.getExpiresAt());
+        return new InviteCreatedResponse(invite.getId(), OneTimeCode.format(code), role, invite.getExpiresAt());
     }
 
     @Transactional(readOnly = true)
@@ -83,38 +74,11 @@ public class InviteService {
      */
     @Transactional(propagation = Propagation.MANDATORY) // tek başına çağrılırsa kilit hemen bırakılırdı: hata ver
     public Optional<InviteCode> lockActive(String rawCode) {
-        String code = normalize(rawCode);
-        if (code.length() != CODE_LENGTH) {
+        String code = OneTimeCode.normalize(rawCode);
+        if (code.length() != OneTimeCode.LENGTH) {
             return Optional.empty();
         }
-        return inviteCodeRepository.findForUpdateByCodeHash(hash(code))
+        return inviteCodeRepository.findForUpdateByCodeHash(OneTimeCode.hash(code))
                 .filter(i -> i.status(Instant.now()) == InviteStatus.ACTIVE);
-    }
-
-    /** Kullanıcının yazdığı kodu karşılaştırılabilir hale getirir: büyük harf, tire/boşluk atılır ("k7qm 2xpa" → "K7QM2XPA") */
-    static String normalize(String input) {
-        return input.toUpperCase(Locale.ROOT).replaceAll("[\\s-]", "");
-    }
-
-    static String hash(String normalizedCode) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(normalizedCode.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 is not available", e); // her JVM'de var, olmaz
-        }
-    }
-
-    private static String randomCode() {
-        StringBuilder sb = new StringBuilder(CODE_LENGTH);
-        for (int i = 0; i < CODE_LENGTH; i++) {
-            sb.append(ALPHABET.charAt(RANDOM.nextInt(ALPHABET.length())));
-        }
-        return sb.toString();
-    }
-
-    /** "K7QM2XPA" → "K7QM-2XPA" (okuması ve söylemesi kolay) */
-    private static String format(String code) {
-        return code.substring(0, 4) + "-" + code.substring(4);
     }
 }

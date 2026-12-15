@@ -1,5 +1,7 @@
 package com.coreAI.wildfire.user;
 
+import com.coreAI.wildfire.auth.PasswordResetService;
+import com.coreAI.wildfire.auth.ResetCodeResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -22,9 +24,11 @@ import java.util.List;
 public class UserController {
 
     private final UserService userService;
+    private final PasswordResetService passwordResetService;
 
-    public UserController(UserService userService) {
+    public UserController(UserService userService, PasswordResetService passwordResetService) {
         this.userService = userService;
+        this.passwordResetService = passwordResetService;
     }
 
     // POST /api/users  {"username": "ali", "password": "...", "role": "OPERATOR"}  → 201 Created
@@ -45,6 +49,13 @@ public class UserController {
     public UserResponse update(@PathVariable("id") long id, @Valid @RequestBody UpdateUserRequest request,
                                @AuthenticationPrincipal Jwt jwt) {
         return userService.setEnabled(id, request.enabled(), jwt.getSubject());
+    }
+
+    // POST /api/users/5/reset-code → 201 {"username","code","expiresAt"}: şifresini unutan kullanıcı için (16. adım)
+    @PostMapping("/{id}/reset-code")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ResetCodeResponse createResetCode(@PathVariable("id") long id, @AuthenticationPrincipal Jwt jwt) {
+        return passwordResetService.createCode(id, jwt.getSubject());
     }
 
     // DELETE /api/users/5 → 204 (kalıcı; kendini silemez: 400)

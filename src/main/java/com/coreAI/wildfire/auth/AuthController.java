@@ -24,11 +24,14 @@ public class AuthController {
     private final AuthService authService;
     private final RegistrationService registrationService;
     private final UserRepository userRepository;
+    private final PasswordResetService passwordResetService;
 
-    public AuthController(AuthService authService, RegistrationService registrationService, UserRepository userRepository) {
+    public AuthController(AuthService authService, RegistrationService registrationService, UserRepository userRepository,
+                          PasswordResetService passwordResetService) {
         this.authService = authService;
         this.registrationService = registrationService;
         this.userRepository = userRepository;
+        this.passwordResetService = passwordResetService;
     }
 
     // POST /api/auth/register {"firstName","lastName","inviteCode","password"} → 201 + kullanıcı adı + token'lar
@@ -59,6 +62,12 @@ public class AuthController {
     @PostMapping("/change-password")
     public TokenResponse changePassword(@Valid @RequestBody ChangePasswordRequest request, @AuthenticationPrincipal Jwt jwt) {
         return authService.changePassword(jwt.getSubject(), request);
+    }
+
+    // POST /api/auth/reset-password {"username","code","newPassword"} → herkese açık; kimliği admin'in verdiği kod kanıtlar
+    @PostMapping("/reset-password")
+    public TokenResponse resetPassword(@Valid @RequestBody ResetPasswordRequest request, HttpServletRequest httpRequest) {
+        return passwordResetService.reset(request, httpRequest.getRemoteAddr());
     }
 
     // POST /api/auth/logout  {"refreshToken": "..."}  → 204, bu cihazdaki oturum kapanır

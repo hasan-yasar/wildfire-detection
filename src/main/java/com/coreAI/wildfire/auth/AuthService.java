@@ -12,8 +12,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -33,6 +31,7 @@ public class AuthService {
     private final LoginRateLimiter loginRateLimiter;
     private final RefreshTokenRepository refreshTokenRepository;
     private final ActiveUserCheck activeUserCheck;
+    private final PasswordResetCodeRepository resetCodeRepository;
 
     private static final int MAX_PASSWORD_BYTES = 72;                  // BCrypt sınırı
     private static final int LOCK_THRESHOLD = 5;                       // kaçıncı yanlışta kilit başlar
@@ -44,7 +43,7 @@ public class AuthService {
     public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder,
                        TokenService tokenService, RefreshTokenService refreshTokenService,
                        LoginRateLimiter loginRateLimiter, RefreshTokenRepository refreshTokenRepository,
-                       ActiveUserCheck activeUserCheck) {
+                       ActiveUserCheck activeUserCheck, PasswordResetCodeRepository resetCodeRepository) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.tokenService = tokenService;
@@ -52,6 +51,7 @@ public class AuthService {
         this.loginRateLimiter = loginRateLimiter;
         this.refreshTokenRepository = refreshTokenRepository;
         this.activeUserCheck = activeUserCheck;
+        this.resetCodeRepository = resetCodeRepository;
         this.dummyHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
@@ -156,19 +156,10 @@ public class AuthService {
         user.changePassword(passwordEncoder.encode(request.newPassword()), now);
         int revoked = refreshTokenRepository.revokeAllForUser(user.getId(), now);
         String refreshToken = refreshTokenService.startSession(user);
-        evictAfterCommit(username);
+        resetCodeRepository.deleteForUser(user.getId()); // bekleyen sıfırlama kodu da artık geçersiz
+        activeUserCheck.evictAfterCommit(username);
         log.info("User '{}' changed their password ({} session token(s) revoked)", username, revoked);
         return tokens(user, refreshToken);
-    }
-
-    /** COMMIT'ten önce silinseydi araya giren bir istek eski bilgiyi veritabanından okuyup 60 sn daha saklayabilirdi. */
-    private void evictAfterCommit(String username) {
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                activeUserCheck.evict(username);
-            }
-        });
     }
 
     public void logout(RefreshRequest request) {

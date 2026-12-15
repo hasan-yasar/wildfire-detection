@@ -72,6 +72,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/logout").permitAll()
                         // Kayıt (15. adım): kimliği davet kodu kanıtlar
                         .requestMatchers(HttpMethod.POST, "/api/auth/register").permitAll()
+                        // Şifremi unuttum (16. adım): kimliği admin'in verdiği sıfırlama kodu kanıtlar
+                        .requestMatchers(HttpMethod.POST, "/api/auth/reset-password").permitAll()
                         .requestMatchers("/error").permitAll()   // Spring'in hata sayfası (401/404 gövdeleri buradan gelir)
                         .requestMatchers("/api/users/**").hasRole("ADMIN")   // kullanıcı yönetimi: sadece ADMIN (değilse 403)
                         .requestMatchers("/api/invites/**").hasRole("ADMIN") // davet kodları: sadece ADMIN (15. adım)
