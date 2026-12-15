@@ -20,7 +20,7 @@ public class ActiveUserCheck {
 
     private static final Duration CACHE_TTL = Duration.ofSeconds(60);
 
-    private record Entry(boolean enabled, Instant createdAt, Instant loadedAt) {}
+    private record Entry(boolean enabled, Instant tokensValidFrom, Instant loadedAt) {}
 
     private final UserRepository userRepository;
     private final Map<String, Entry> cache = new ConcurrentHashMap<>();
@@ -31,24 +31,25 @@ public class ActiveUserCheck {
 
     /**
      * issuedAt: token'ın üretildiği an. Kullanıcı silinip aynı adla YENİ biri kayıt olduysa, eski kişinin token'ı
-     * yeni hesaptan önce üretilmiştir → reddedilir. (JWT saniye hassasiyetinde, 1 sn pay.)
+     * yeni hesaptan önce üretilmiştir → reddedilir. Şifre değişince de aynı: eski şifreyle alınmış token'lar düşer. (JWT saniye hassasiyetinde, 1 sn pay.)
      */
     public boolean isActive(String username, Instant issuedAt) {
         Instant now = Instant.now();
         Entry entry = cache.get(username);
         if (entry == null || entry.loadedAt().plus(CACHE_TTL).isBefore(now)) {
             entry = userRepository.findByUsername(username)
-                    .map(u -> new Entry(u.isEnabled(), u.getCreatedAt(), now))
+                    .map(u -> new Entry(u.isEnabled(),
+                            u.getPasswordChangedAt() != null ? u.getPasswordChangedAt() : u.getCreatedAt(), now))
                     .orElse(new Entry(false, Instant.EPOCH, now)); // kullanıcı yok (silinmiş) = etkin değil
             cache.put(username, entry);
         }
         if (!entry.enabled()) {
             return false;
         }
-        return issuedAt == null || !issuedAt.plusSeconds(1).isBefore(entry.createdAt());
+        return issuedAt == null || !issuedAt.plusSeconds(1).isBefore(entry.tokensValidFrom());
     }
 
-    /** Kullanıcı açıldı/kapandı/silindi: önbellekteki eski bilgiyi at */
+    /** Kullanıcı açıldı/kapandı/silindi ya da şifresi değişti: önbellekteki eski bilgiyi at */
     public void evict(String username) {
         cache.remove(username);
     }

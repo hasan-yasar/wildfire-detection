@@ -48,6 +48,10 @@ public class User {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
+    // Şifre en son ne zaman değişti (16. adım); hiç değişmediyse null
+    @Column(name = "password_changed_at")
+    private Instant passwordChangedAt;
+
     protected User() {
     }
 
@@ -93,6 +97,16 @@ public class User {
         this.enabled = enabled;
     }
 
+    /**
+     * Yeni şifre (hash'lenmiş). Yanlış deneme sayacı ve kilit de sıfırlanır.
+     * Bu andan önce üretilmiş access token'lar geçersiz olur (ActiveUserCheck).
+     */
+    public void changePassword(String newPasswordHash, Instant now) {
+        this.passwordHash = newPasswordHash;
+        this.passwordChangedAt = now;
+        recordSuccessfulLogin();
+    }
+
     /** Doğru şifre: sayaç ve kilit sıfırlanır. */
     public void recordSuccessfulLogin() {
         this.failedAttempts = 0;
@@ -107,6 +121,7 @@ public class User {
     public int getFailedAttempts() { return failedAttempts; }
     public Instant getLockedUntil() { return lockedUntil; }
     public Instant getCreatedAt() { return createdAt; }
+    public Instant getPasswordChangedAt() { return passwordChangedAt; }
     public String getFirstName() { return firstName; }
     public String getLastName() { return lastName; }
 }

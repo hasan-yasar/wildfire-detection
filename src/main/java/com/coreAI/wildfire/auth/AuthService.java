@@ -1,6 +1,9 @@
 package com.coreAI.wildfire.auth;
 
+import com.coreAI.wildfire.common.error.BadRequestException;
+import com.coreAI.wildfire.common.error.NotFoundException;
 import com.coreAI.wildfire.common.error.TooManyRequestsException;
+import com.coreAI.wildfire.security.ActiveUserCheck;
 import com.coreAI.wildfire.security.TokenService;
 import com.coreAI.wildfire.user.User;
 import com.coreAI.wildfire.user.UserRepository;
@@ -9,7 +12,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
@@ -25,7 +31,10 @@ public class AuthService {
     private final TokenService tokenService;
     private final RefreshTokenService refreshTokenService;
     private final LoginRateLimiter loginRateLimiter;
+    private final RefreshTokenRepository refreshTokenRepository;
+    private final ActiveUserCheck activeUserCheck;
 
+    private static final int MAX_PASSWORD_BYTES = 72;                  // BCrypt sınırı
     private static final int LOCK_THRESHOLD = 5;                       // kaçıncı yanlışta kilit başlar
     private static final Duration MAX_LOCK = Duration.ofMinutes(15);   // en uzun kilit
 
@@ -34,12 +43,15 @@ public class AuthService {
 
     public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder,
                        TokenService tokenService, RefreshTokenService refreshTokenService,
-                       LoginRateLimiter loginRateLimiter) {
+                       LoginRateLimiter loginRateLimiter, RefreshTokenRepository refreshTokenRepository,
+                       ActiveUserCheck activeUserCheck) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.tokenService = tokenService;
         this.refreshTokenService = refreshTokenService;
         this.loginRateLimiter = loginRateLimiter;
+        this.refreshTokenRepository = refreshTokenRepository;
+        this.activeUserCheck = activeUserCheck;
         this.dummyHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
@@ -112,6 +124,51 @@ public class AuthService {
     public TokenResponse refresh(RefreshRequest request) {
         RefreshTokenService.Rotation rotation = refreshTokenService.rotate(request.refreshToken());
         return tokens(rotation.user(), rotation.newToken());
+    }
+
+    /**
+     * Giriş yapmış kullanıcı şifresini değiştirir (16. adım). Bütün cihazlardaki oturumlar kapanır;
+     * bu cihaz için yeni token çifti döner, yani değiştiren kişi içeride kalır.
+     *
+     * Eski şifre soruluyor: telefonu açık bulan biri hesabı ele geçiremesin. Yanlış denemeler girişteki
+     * sayaca işlenir (noRollbackFor: yoksa 400 fırlatılırken sayaç geri alınırdı).
+     * Yanlışsa 401 DEĞİL 400: token geçerli; 401 görseydi uygulama token yenilemeye çalışırdı.
+     */
+    @Transactional(noRollbackFor = BadRequestException.class)
+    public TokenResponse changePassword(String username, ChangePasswordRequest request) {
+        Instant now = Instant.now();
+        User user = userRepository.findForUpdateByUsername(username)
+                .orElseThrow(() -> new NotFoundException("User not found"));
+        if (user.isLocked(now)) {
+            throw new TooManyRequestsException(Duration.between(now, user.getLockedUntil()), "account locked");
+        }
+        if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
+            registerFailure(user, now);
+            throw new BadRequestException("Current password is incorrect");
+        }
+        if (request.newPassword().equals(request.currentPassword())) {
+            throw new BadRequestException("New password must be different from the current one");
+        }
+        if (request.newPassword().getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
+            throw new BadRequestException("Password must be at most " + MAX_PASSWORD_BYTES + " bytes");
+        }
+
+        user.changePassword(passwordEncoder.encode(request.newPassword()), now);
+        int revoked = refreshTokenRepository.revokeAllForUser(user.getId(), now);
+        String refreshToken = refreshTokenService.startSession(user);
+        evictAfterCommit(username);
+        log.info("User '{}' changed their password ({} session token(s) revoked)", username, revoked);
+        return tokens(user, refreshToken);
+    }
+
+    /** COMMIT'ten önce silinseydi araya giren bir istek eski bilgiyi veritabanından okuyup 60 sn daha saklayabilirdi. */
+    private void evictAfterCommit(String username) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                activeUserCheck.evict(username);
+            }
+        });
     }
 
     public void logout(RefreshRequest request) {

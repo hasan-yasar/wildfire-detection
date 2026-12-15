@@ -55,6 +55,12 @@ public class AuthController {
         return authService.refresh(request);
     }
 
+    // POST /api/auth/change-password {"currentPassword","newPassword"} → giriş ister; diğer cihazlar düşer, bu cihaza yeni token çifti
+    @PostMapping("/change-password")
+    public TokenResponse changePassword(@Valid @RequestBody ChangePasswordRequest request, @AuthenticationPrincipal Jwt jwt) {
+        return authService.changePassword(jwt.getSubject(), request);
+    }
+
     // POST /api/auth/logout  {"refreshToken": "..."}  → 204, bu cihazdaki oturum kapanır
     // Token geçersiz olsa da 204: geçerli olup olmadığını dışarıya söylemiyoruz
     @PostMapping("/logout")
