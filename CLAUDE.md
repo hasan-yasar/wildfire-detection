@@ -60,7 +60,7 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 - **Akış:** `FlaskPoller` (`@Scheduled`, 1 sn) → `/api/status` → sadece **yükselen kenarda** (`alarm` false→true)
   `AlertService` kayıt açar (event_id UNIQUE = idempotency) → fotoğraf işlem **dışında** indirilir (`ImageStorageService`,
   `./data/images`, UUID ad, JPEG magic number, 5 MB).
-- **Okuma/yazma ayrı servis:** `AlertService` (poller yazar), `AlertQueryService` (uygulama okur), `AlertStatusService` (operatör durumu değiştirir).
+- **Okuma/yazma ayrı servis:** `AlertService` (poller yazar), `AlertQueryService` (uygulama okur), `AlertStatusService` (operatör durumu değiştirir), `AlertDeletionService` (admin siler).
 - Entity servisten dışarı çıkmaz; controller'a DTO (record) gider (`AlertResponse`: `eventId`/`imageFile` yok, `hasImage` var).
 - Flyway şemayı yönetir, `ddl-auto=validate`. Migration'lar: V1 cameras+alerts, V2 zamansal metrikler,
   V3 users+refresh_tokens, V4 device_tokens, V5 users.first_name/last_name + invite_codes. **Yeni tablo = yeni V6…; eski migration'a dokunma.**
@@ -82,6 +82,7 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 | `GET /api/alerts/stats?days=&tz=` | giriş | `days` 1–90 (varsayılan 30), `tz` sadece bölge adı (`Europe/Istanbul`; `GMT+3` → 400, PostgreSQL işareti ters yorumlar). Günlük (eksik gün 0), kamera başına (etkin hepsi), durum sayıları, `falseAlarmRate` (işaretlenenler içinde), `avgDetectionSeconds`, `avgResponseSeconds` (null olabilir). `AlertStatsService` |
 | `GET /api/alerts/{id}`, `/summary`, `/{id}/image` | giriş | image: JPEG, `Cache-Control` 7 gün private |
 | `PATCH /api/alerts/{id}/status` | giriş | `{status}`; `handledBy` **token'dan** (`jwt.getSubject()`) |
+| `DELETE /api/alerts` | ADMIN | `{ids:[…]}` (1–500) → 204; alarm + fotoğraf kalıcı silinir, olmayan id yok sayılır. NEW de silinebilir. `AlertDeletionService`: dosyalar commit'ten **sonra** silinir |
 | `PUT /api/devices`, `DELETE /api/devices` | giriş | `{token}` (FCM, ≤512) → 204. PUT = upsert (token başka kullanıcıdaysa bu kullanıcıya geçer); DELETE sadece kendi token'ını siler |
 | `POST /api/users`, `GET /api/users` | ADMIN | kullanıcı ekleme (201) / listeleme (ad soyad dahil) |
 | `PATCH /api/users/{id}`, `DELETE /api/users/{id}` | ADMIN | `{enabled}` → aç/kapat; silme kalıcı (204). Kendine 400 |

@@ -3,16 +3,19 @@ package com.coreAI.wildfire.alert;
 import com.coreAI.wildfire.common.PageResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Duration;
@@ -24,12 +27,14 @@ public class AlertController {
     private final AlertQueryService alertQueryService;
     private final AlertStatusService alertStatusService;
     private final AlertStatsService alertStatsService;
+    private final AlertDeletionService alertDeletionService;
 
     public AlertController(AlertQueryService alertQueryService, AlertStatusService alertStatusService,
-                           AlertStatsService alertStatsService) {
+                           AlertStatsService alertStatsService, AlertDeletionService alertDeletionService) {
         this.alertQueryService = alertQueryService;
         this.alertStatusService = alertStatusService;
         this.alertStatsService = alertStatsService;
+        this.alertDeletionService = alertDeletionService;
     }
 
     // GET /api/alerts?status=NEW&page=0&size=20  (hepsi isteğe bağlı)
@@ -79,5 +84,12 @@ public class AlertController {
                                       @AuthenticationPrincipal Jwt jwt) {
         boolean isAdmin = "ADMIN".equals(jwt.getClaimAsString("role"));
         return alertStatusService.changeStatus(id, request.status(), jwt.getSubject(), isAdmin);
+    }
+
+    // DELETE /api/alerts  {"ids": [33, 34]} → 204. Kalıcı; sadece ADMIN (SecurityConfig)
+    @DeleteMapping
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@Valid @RequestBody DeleteAlertsRequest request, @AuthenticationPrincipal Jwt jwt) {
+        alertDeletionService.delete(request.ids(), jwt.getSubject());
     }
 }
