@@ -44,7 +44,10 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 - PostgreSQL 17, Docker container `wildfire-postgres`, port **5433** (sadece 127.0.0.1). DB ve kullanıcı: `wildfire`.
   - Başlat: `docker compose up -d` · Sorgu: `docker exec wildfire-postgres psql -U wildfire -d wildfire -c "..."`
   - Veritabanı saatleri UTC (Mac UTC+3).
-- Mock Flask: `cd tools && python3 mock_flask.py` (port 5050). Ferit'in gerçek linki gelince sadece `flask.base-url` değişir.
+- **Gerçek Flask (varsayılan, 14. adım):** `https://fertbult-wildfire-service.hf.space` (Hugging Face Space; `/api/status`,
+  `/api/snapshot/{id}`, `/video_feed/{id}`). Ayrıntı: "Gerçek model" bölümü.
+- Mock Flask: `cd tools && python3 mock_flask.py` (port 5050). Mock'a geçmek için `.env`'e `flask.base-url=http://localhost:5050`
+  ve `flask.time-zone=Europe/Istanbul` ekle, bitince sil.
   Alarmda kalan kamerayı sustur: `curl -X POST localhost:5050/mock/clear/1`. Log'lar saatli (milisaniye); yayın açılış/kapanışı
   `[MOCK] Stream camera N opened/closed (active: n)`. `/video_feed/<id>` MJPEG 10 fps; kareler `tools/mock_frames/cam<id>/*.jpg`
   (gitignore'da, 29 MB; Ferit'in 2×2 panel kaydından `tools/extract_mock_frames.swift` ile kesildi), yoksa gömülü tek JPEG.
@@ -119,7 +122,7 @@ kaydediyor ve mobil uygulamaya API sunuyor.
   13. adımın (#32) test alarmları da silindi, yeni alarmlar #33'ten başlar. Bütün test alarmları 30 Kasım–1 Aralık'ta:
   istatistiklerin 7 günlük görünümü bu yüzden boş.
 - Bildirim testi: `curl -s -o /dev/null -X POST localhost:5050/mock/fire/3`, birkaç sn sonra `/mock/clear/3`. Aynı kamera
-  60 sn içinde ikinci bildirimi almaz (yağmur koruması): art arda testlerde **kamerayı değiştir** (1–4).
+  10 sn içinde ikinci bildirimi almaz (yağmur koruması): art arda testlerde **kamerayı değiştir** (1–4).
 
 ## Durum ve yol haritası
 
@@ -132,7 +135,7 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 | 12 | Canlı yayın (backend aktarıcı) + mobilde alt sekmeler, 2×2 canlı ızgara, çift dokunuşla yatay tam ekran | ✅ (12 Aralık 2026; backend `61eba78`, mobil `024702e`) |
 | 13 | Arayüz: koyu/açık tema, Inter, iskelet/hata ekranları, gruplu alarm listesi, detay + fotoğraf görüntüleyici, giriş, ikon + CoreAI splash, kameralar altında istatistikler (`/api/alerts/stats`), tam ekranda gizlenen şerit | ✅ (12 Aralık 2026; backend `03fda1b`, mobil `7f21084`) |
 | 15 | Davet koduyla kayıt + admin kullanıcı yönetimi (aç/kapat, sil, davet kodu) | ✅ (12 Aralık 2026; backend `1150686`, mobil `424aea9`) |
-| **14** | **Ferit'in gerçek linki, uçtan uca test (IP limiter'ı proxy durumuna göre gözden geçir). Hasan'ın kararı: uygulama tamamen bitince EN SON yapılacak** | ⏳ (son adım) |
+| 14 | Ferit'in gerçek linki (Hugging Face), uçtan uca test | ✅ (15 Aralık 2026; backend `5f621a8`, mobil `4758a71`) |
 
 ## Anlık bildirim (11. adım, tamamlandı)
 
@@ -146,7 +149,7 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 - **Alıcılar:** etkin (`enabled`) bütün kullanıcıların bütün cihazları (ADMIN + OPERATOR). `sendEachForMulticast`, 500'lük paketler.
 - **Mesaj:** notification ("Fire detected"/"Smoke detected", "Kamera adı · confidence N%") + data (`alertId`, `cameraId`, `type`);
   Android: priority HIGH, TTL `notification.ttl=1h`, kanal `fire_alerts`, tag `camera-{id}` (aynı kameranın bildirimi öncekinin yerine geçer), renk `#D32F2F`.
-- **Yağmur koruması** (`NotificationThrottle`, bellekte): kamera başına `notification.camera-cooldown=60s`; SMOKE'tan sonra
+- **Yağmur koruması** (`NotificationThrottle`, bellekte): kamera başına `notification.camera-cooldown=10s` (14. adıma kadar 60 sn'ydi); SMOKE'tan sonra
   gelen FIRE her zaman gider. Atlanan bildirimde alarm yine kaydedilir.
 - **Geçersiz token temizliği:** `UNREGISTERED` her zaman; `INVALID_ARGUMENT` sadece mesajda "registration token" geçiyorsa
   (payload hatası bütün token'ları silmesin); hata kodu null ise silinmez.
@@ -162,7 +165,7 @@ kaydediyor ve mobil uygulamaya API sunuyor.
   kimseyi bekletmez). Son izleyici çıkınca Flask bağlantısı kapanır; koparsa 1 sn'de bir yeniden dener.
   `HttpURLConnection` + okuma zaman aşımı + `disconnect()` (Spring'in `SimpleClientHttpResponse`'u kapatırken akışı sonuna kadar okuyordu).
 - `stream/StreamRelayService.open`: kamera yoksa 404 → slot ayır (kullanıcı başına 8, toplam 30; aşılırsa **429** + Retry-After 5 sn) →
-  ilk kare 5 sn'de gelmezse **503** "Camera stream is unavailable". `StreamingResponseBody` yayını **5 dk**'da düzgünce bitirir
+  ilk kare 8 sn'de gelmezse (telefonun 10 sn'lik sınırından kısa) **503** "Camera stream is unavailable". `StreamingResponseBody` yayını **5 dk**'da düzgünce bitirir
   (JWT sadece bağlanırken kontrol ediliyor; uygulama yeniden bağlanır, token o sırada tekrar doğrulanır).
 - `stream/StreamAsyncConfig`: yayınlar için **ayrı** MVC async executor (maxViewers+2, kuyruk yok; varsayılan executor @Async
   bildirimlerle paylaşılıyor) + Tomcat async timeout = maxDuration + readTimeout + 30 sn. Ayarlar `camera.stream.*` (`StreamProperties`).
@@ -189,6 +192,15 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 - Silme kalıcı: refresh/device token'lar `ON DELETE CASCADE`; `alerts.handled_by` ve `invite_codes.used_by` metin olarak kalır.
 - `UsernameGeneratorTest` (3 test).
 
+## Gerçek model (14. adım)
+
+- Biçim mock ile aynı. Ölçümler (15 Aralık): `/api/status` ~0,85 sn, fotoğraf ~1,6 sn (ilk istekte 7 sn), yayın kamera 1–3 ~11 fps,
+  kamera 4 ~3 fps; tespitten kayda ort. 1,6 sn (45 alarm). Bu yüzden zaman aşımları: bağlantı 5 sn, okuma 10 sn (`FlaskClient`).
+- ⚠️ **Flask saati dilimsiz ve UTC+1** (`flask.time-zone=+01:00`). Ferit'in sunucusunun saati değişirse tespit saatleri kayar.
+- Videolar döngüde: kamera 4 ~20 sn'de bir, 5 sn kadar süren alarm veriyor (saatte ~170 kayıt). Hasan'ın kararı: şimdilik her alarm
+  kaydedilir, birleştirme yok; Ferit'ten videoları uzatması istenecek. **Spring'i sadece test ederken açık tut.**
+- IP sınırlayıcı değişmedi: telefon backend'e araya proxy girmeden bağlanıyor. Backend bir sunucuya taşınırsa yeniden bak.
+
 ## Bilinen sınırlamalar
 
 - `FlaskPoller`'ın son alarm durumu bellekte: mock'ta kamera alarmda kalırsa her yeniden başlatmada yeni alarm açılır.
@@ -197,4 +209,4 @@ kaydediyor ve mobil uygulamaya API sunuyor.
 - Bildirim yağmuru koruması bellekte: Spring yeniden başlayınca sıfırlanır (en kötü ihtimalle bir fazla bildirim).
 - Bildirimler herkese gider; kamera/bölge bazlı abonelik yok (gerekirse FCM topic ya da kullanıcı-kamera tablosu).
 - Yayın izleyici sınırları bellekte ve tek sunucu için; JWT süresi yayın sırasında dolarsa yayın 5 dk sınırına kadar sürer.
-- Mock yayını videoyu döngüyle oynatır; gerçek kameradaki gecikme/kesinti 14. adımda Ferit'in bulut linkiyle görülecek.
+- Alarm durumu telefonda 5 sn'de bir soruluyor; daha kısa alarmda kırmızı çerçeve görünmeyebilir (kayıt ve bildirim etkilenmez).
