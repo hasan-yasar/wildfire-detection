@@ -14,13 +14,13 @@ public class FlaskClient {
     private final RestClient restClient;
 
     public FlaskClient(FlaskProperties props) {
-        // Bağlantı 2 sn'de kurulamazsa vazgeç
+        // Bağlantı 5 sn'de kurulamazsa vazgeç (sunucu internette, TLS el sıkışması da var)
         HttpClient httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(2))
+                .connectTimeout(Duration.ofSeconds(5))
                 .build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
-        // Bağlantı kuruldu ama cevap 3 sn'de gelmezse vazgeç
-        factory.setReadTimeout(Duration.ofSeconds(3));
+        // Cevap 10 sn'de gelmezse vazgeç: fotoğraf genelde 1,6 sn sürüyor ama ilk istekte 7 sn ölçüldü
+        factory.setReadTimeout(Duration.ofSeconds(10));
 
         this.restClient = RestClient.builder()
                 .baseUrl(props.baseUrl())

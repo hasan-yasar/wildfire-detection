@@ -10,7 +10,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Bildirim yağmuru koruması: aynı kameradan cameraCooldown (60 sn) içinde en fazla bir bildirim.
+ * Bildirim yağmuru koruması: aynı kameradan cameraCooldown (notification.camera-cooldown) içinde en fazla bir bildirim.
  * Alarm yine kaydedilir; sadece telefona tekrar bildirim gitmez.
  * İstisna: önceki bildirim SMOKE, yeni alarm FIRE ise her zaman gönderilir (durum ağırlaştı).
  * Bellekte tutulur; Spring yeniden başlayınca sıfırlanır (LoginRateLimiter gibi, sorun değil).
