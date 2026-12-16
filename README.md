@@ -1,38 +1,102 @@
-# Early Wildfire Smoke and Flame Detection: Backend
+<p align="center">
+  <img src="docs/images/logo.png" width="112" alt="Wildfire Alerts logo">
+</p>
 
-Spring Boot backend of a graduation project that watches camera feeds for smoke and flames and alerts people on their phones.
+<h1 align="center">Early Wildfire Smoke and Flame Detection</h1>
 
-A YOLO model, running as a separate Flask service, analyses four cameras. This backend polls the model every second, stores each new alarm with a photo, sends a push notification, and serves the data and live video to the mobile app.
+<p align="center">
+  Spring Boot backend that turns camera detections into alerts, push notifications and live video.
+</p>
 
-**Mobile app:** [wildfire-mobile](https://github.com/hasan-yasar/wildfire-mobile) (Flutter, Android)
+<p align="center">
+  <img src="https://img.shields.io/badge/Java-21-E76F00?style=flat-square&logo=openjdk&logoColor=white" alt="Java 21">
+  <img src="https://img.shields.io/badge/Spring_Boot-4.1-6DB33F?style=flat-square&logo=springboot&logoColor=white" alt="Spring Boot 4.1">
+  <img src="https://img.shields.io/badge/PostgreSQL-17-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL 17">
+  <img src="https://img.shields.io/badge/Firebase-Cloud_Messaging-DD2C00?style=flat-square&logo=firebase&logoColor=white" alt="Firebase Cloud Messaging">
+  <img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose">
+</p>
 
-## How it works
+<p align="center">
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#api">API</a> ·
+  <a href="#security">Security</a> ·
+  <a href="https://github.com/hasan-yasar/wildfire-mobile">Mobile app</a>
+</p>
+
+---
+
+A YOLO model watches four camera feeds for smoke and flames. This backend polls the model every second, stores each new alarm with a photo, notifies people on their phones, and serves the data and live video to the [mobile app](https://github.com/hasan-yasar/wildfire-mobile). Both repositories are part of a graduation project.
+
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/images/cameras.png" width="200" alt="Camera grid with one camera in alarm"></td>
+    <td align="center"><img src="docs/images/alerts.png" width="200" alt="Alert list"></td>
+    <td align="center"><img src="docs/images/alert-detail.png" width="200" alt="Alert details with photo"></td>
+    <td align="center"><img src="docs/images/statistics.png" width="200" alt="Statistics charts"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Live cameras</b></td>
+    <td align="center"><b>Alerts</b></td>
+    <td align="center"><b>Alert details</b></td>
+    <td align="center"><b>Statistics</b></td>
+  </tr>
+</table>
+
+## Features
+
+| Feature | Description |
+|---|---|
+| **Alerts** | Paged list with status filter, photos, review workflow, deletion by admins |
+| **Live video** | MJPEG relay that opens one connection per camera to the model, however many people are watching |
+| **Push notifications** | Firebase Cloud Messaging, with a per-camera cooldown against notification floods |
+| **Statistics** | Detections per day and per camera, false alarm rate, detection and response times |
+| **Accounts** | `ADMIN` and `OPERATOR` roles, sign-up by invite code, password change, admin-issued reset codes |
+
+## Architecture
 
 ```mermaid
 flowchart LR
-    M["Detection model<br/>(YOLO + Flask)"] -- "status, photos, video" --> B["This backend<br/>(Spring Boot)"]
+    M["Detection model<br/>YOLO + Flask"] -- "status, photos, video" --> B["Backend<br/>Spring Boot"]
     B <--> D[("PostgreSQL")]
-    B -- "REST API, live video" --> A["Mobile app<br/>(Flutter)"]
+    B -- "REST API, live video" --> A["Mobile app<br/>Flutter"]
     B -- "new alarm" --> F["Firebase Cloud<br/>Messaging"]
     F -- "push notification" --> A
 ```
 
-1. The poller asks the model for the state of all cameras once per second.
-2. When a camera switches from normal to alarm, one alert is saved and its photo is downloaded.
-3. After the database commit, a push notification goes to the devices of all active users.
-4. An operator opens the alert in the app and marks it as acknowledged or as a false alarm.
+### From detection to notification
 
-## Features
+```mermaid
+sequenceDiagram
+    participant M as Detection model
+    participant B as Backend
+    participant D as PostgreSQL
+    participant P as Phone
+    loop every second
+        B->>M: Get camera status
+        M-->>B: State of all cameras
+    end
+    Note over B: A camera switches to alarm
+    B->>M: Download photo
+    M-->>B: JPEG
+    B->>D: Save alert
+    D-->>B: Committed
+    B-)P: Push notification through FCM
+    P->>B: Open alert
+    P->>B: Acknowledge or mark as false alarm
+```
 
-- **Alerts:** paged list with status filter, photos, status workflow, deletion by admins
-- **Live video:** MJPEG relay with a single connection per camera to the model, however many people are watching
-- **Push notifications:** Firebase Cloud Messaging, with a per-camera cooldown against notification floods
-- **Statistics:** detections per day and per camera, false alarm rate, detection and response times
-- **Accounts:** `ADMIN` and `OPERATOR` roles, sign-up by invite code, password change, admin-issued reset codes
+In a test against the hosted model, alerts were saved 1.6 seconds after detection on average (45 alerts).
 
-## Tech stack
+### Design decisions
 
-Java 21 · Spring Boot 4.1 · Spring Security (JWT) · Spring Data JPA / Hibernate · PostgreSQL 17 · Flyway · Firebase Admin SDK · Maven · Docker Compose
+| Problem | Solution |
+|---|---|
+| An alarm stays active for many polls | Only the change from normal to alarm creates an alert, and a unique event ID blocks duplicates |
+| Downloading the photo can be slow or fail | It happens outside the database transaction, and the alert is saved even without a photo |
+| A notification must not announce an alert that was rolled back | Notifications are sent only after the commit, on a separate thread |
+| Many viewers could overload the model server | The relay keeps the latest frame in memory and shares it. Slow viewers skip frames instead of blocking others |
+| A JWT stays valid until it expires | Each request also checks that the user is still active and the token is newer than the last password change |
 
 ## Getting started
 
@@ -94,7 +158,7 @@ curl -X POST http://localhost:5050/mock/fire/3
 curl -X POST http://localhost:5050/mock/clear/3
 ```
 
-## API overview
+## API
 
 Send the access token as `Authorization: Bearer <token>`. Errors use the Problem Details format (RFC 9457).
 
@@ -157,3 +221,7 @@ tools/                             mock model server
 - Built to run as a single server: rate limits, viewer limits and notification cooldowns are kept in memory.
 - Push notifications go to every active user. There is no per-camera subscription.
 - This is a student project and is not a certified fire safety system.
+
+## Credits
+
+The camera footage in the screenshots carries the mark of the Nevada Seismological Laboratory ("Nevada Seismo Lab") and belongs to its owners.
