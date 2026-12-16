@@ -56,7 +56,7 @@ A YOLO model watches four camera feeds for smoke and flames. This backend polls 
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
     M["Detection model<br/>YOLO + Flask"] -- "status, photos, video" --> B["Backend<br/>Spring Boot"]
     B <--> D[("PostgreSQL")]
     B -- "REST API, live video" --> A["Mobile app<br/>Flutter"]
